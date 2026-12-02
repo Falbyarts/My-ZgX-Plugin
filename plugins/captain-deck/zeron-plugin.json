@@ -6,7 +6,6 @@
   "name": "Captain Deck",
   "permissions": [
     "ui.add",
-    "ui.change",
     "panel.tabs",
     "navigate",
     "draft",
@@ -98,18 +97,18 @@
   "signature": {
     "files": {
       "README.md": "1af0d590b66ab209c8e844d934d7dd1533a1e38276bd3ba3456aad492cba3c73",
-      "badges.luau": "65eb76101587dc71520fc2fdf87e306b13077be044566391a8efbbf42bea2a4a",
+      "badges.luau": "3c894369ea4257ea60ff36b10c0343777586a06004c5a94de78c180a104d5ad8",
       "client.luau": "bb135f9b469dc3ece74cc77946058c490193166b86e731dbf5cdf90240fb6f3d",
       "deck.luau": "3cbe55dd0a45b8212892c50ea7fee3e3e123110447e87581d6e7e1e16c608e0a",
       "icon.svg": "8c2ee2ea04824d1b67b5ec8124fd007d0aa0aa25cf592f13e574ae1abf2bc735",
-      "init.luau": "97b70ce68c0ddc127ff5e1f37a36a7259c390dfcb3a41dee2e446662b7bf78ec",
+      "init.luau": "2b5b292a69a5edfa0757b1d7f5ffee8794aa6b6333a319ec2c3d6e97702b15d0",
       "inspector.luau": "44f85a5157930f50a13f2acc6ca8b7cdac6365d84200f1af93c29c38040c89d3",
       "locales/en.json": "c9f0805f335fc56b335878c192445df8070c3ada9b6943604c991262eca98331",
       "service.luau": "a64ad325afa0f1104d01ea680a823fcc2c53996b63424608ed479c33e86bed36",
       "zeron.luau": "178b79b55566c9643b26181539b8e1348482179a169da98ba384cd66f3f8a483"
     },
     "key": "qe0KcCOqgglmdlcmQdH38lS8wk-P2wEL0lS_5m7L9II",
-    "sig": "xY2eM3Ffv_lIUYusCBNhRkO_hAUOdLARXDl-z5P0LHHVUXRoN_GhlOC0FAc_-jyjvtwkxFnI_kID78mSwlwqCw"
+    "sig": "7xaBu_kRQJ2sd0qenrMftTfKsJa2nY1zBsSNNNHK1Oeee1jjn109H6u9rEgSoh-JYSIVPsU0S39ajTrwZ3djBQ"
   },
   "tools": [
     {
@@ -341,10 +340,5 @@
       "name": "captain_update_digest"
     }
   ],
-  "ui": {
-    "change": [
-      ".session-title"
-    ]
-  },
-  "version": "1.2.1"
+  "version": "1.2.2"
 }

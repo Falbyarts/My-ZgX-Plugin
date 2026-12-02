@@ -2,9 +2,9 @@
 -- Compact native Zeron badges, sidebar titles, slash command row & recoverable
 -- composer orchestrator strip for Captain Deck.
 --
--- 1. SidebarTitle (`.session-title` replace, fill = true): renders highlighted
---    worker role pill as title for Crew chats, native FadeText + Captain badge
---    for Captain chats, and exact native Zeron FadeText for normal chats.
+-- 1. SidebarBadge (`.session-title` after): renders a compact accent badge
+--    beside Captain chats and an inverted-contrast worker role pill beside Crew
+--    chats while preserving Zeron's native `.session-title` and inline rename.
 -- 2. CardRow (`.session-card-end` after): shows Captain crew summary or
 --    Worker's parent Captain in Zeron's session hover card.
 -- 3. SlashCommandRow (`#mention-1` / `#mention-empty` before): shows native
@@ -15,7 +15,6 @@
 
 local Badge = require("@ds/badge")
 local Button = require("@ds/button")
-local FadeText = require("@ds/fade_text")
 local Icon = require("@ds/icon")
 local Status = require("@ds/status")
 
@@ -44,9 +43,9 @@ return function(zeron: any, client: any): any
 		local show_dot = status == "running" or status == "awaiting_input"
 		return ui.row {
 			shrink = 0,
-			h = if header then 20 else 18,
-			px = "$space.2",
-			gap = if header then "$space.1" else 4,
+			h = if header then 20 else 16,
+			px = if header then "$space.2" else "$space.1",
+			gap = if header then "$space.1" else 3,
 			items = "center",
 			justify = "center",
 			rounded = if header then "$radius.md" else "$radius.sm",
@@ -325,49 +324,21 @@ return function(zeron: any, client: any): any
 		return out
 	end
 
-	M.SidebarTitle = ui.component(function(props: { session_id: string, panel: any? }): Node
+	M.SidebarBadge = ui.component(function(props: { session_id: string, panel: any? }): Node
 		local sid = props.session_id
 		local panel = props.panel
-		local route = zeron.live("route")
-
-		local function live_session(target_sid: string): any?
-			if type(target_sid) ~= "string" or target_sid == "" then
-				return nil
-			end
-			local s = zeron.context_of("session", target_sid)
-			return if type(s) == "table" then s else nil
-		end
-
-		local function is_strong(target_sid: string): boolean
-			local r = route()
-			if type(r) == "table" and r.name == "session" and r.session == target_sid then
-				return true
-			end
-			local s = live_session(target_sid)
-			if s and type(s.status) == "string" then
-				local st = s.status
-				if
-					st == "running"
-					or st == "working"
-					or st == "awaiting_input"
-					or st == "input"
-					or st == "approval"
-					or st == "errored"
-					or st == "failed"
-					or st == "limited"
-				then
-					return true
-				end
-			end
-			return false
-		end
 
 		local function kind_key(): string
 			if type(sid) ~= "string" or sid == "" then
-				return "plain"
+				return ""
 			end
 			if show_sidebar:get() == false then
-				return "plain"
+				return ""
+			end
+			local cap = client.captain_of(sid)
+			if cap then
+				local sum = client.crew_summary(sid) or { total = 0, running = 0, attention = 0 }
+				return `cap:{sum.total or 0}:{sum.running or 0}:{sum.attention or 0}`
 			end
 			local w = client.worker_of(sid)
 			if w then
@@ -377,128 +348,76 @@ return function(zeron: any, client: any): any
 				local pname = if parent and type(parent.name) == "string" then parent.name else ""
 				return `w:{w.role or "worker"}:{w.status or "idle"}:{collapse_line(w.task)}:{pname}`
 			end
-			local cap = client.captain_of(sid)
-			if cap then
-				local sum = client.crew_summary(sid) or { total = 0, running = 0, attention = 0 }
-				return `cap:{sum.total or 0}:{sum.running or 0}:{sum.attention or 0}`
-			end
-			return "plain"
+			return ""
 		end
 
 		return ui.presence(kind_key, function(key: string): Node
-			if string.sub(key, 1, 2) == "w:" and show_sidebar:get() ~= false then
-				local w = client.worker_of(sid)
-				if w then
-					local role = if type(w.role) == "string" and trim(w.role) ~= "" then trim(w.role) else "worker"
-					local task_txt = collapse_line(w.task)
-					local parent = if type(w.captain_id) == "string" and w.captain_id ~= ""
-						then client.captain_of(w.captain_id)
-						else nil
-					local parent_name = if parent and type(parent.name) == "string" and trim(parent.name) ~= ""
-						then trim(parent.name)
-						else "Captain"
-					local head_tip = if task_txt ~= "" then `{role} · {task_txt}` else role
-					local tip = `{head_tip}\nCaptain: {parent_name}`
-					return ui.row {
-						class = "captain-deck-sidebar-worker-title",
-						w_full = true,
-						h_full = true,
-						min_w = 0,
-						items = "center",
-						justify = "start",
-						gap = "$space.1",
-						cursor = "pointer",
-						on_click = function()
-							local target_captain_id = w.captain_id or sid
-							client.focus_chat:set(target_captain_id)
-							pcall(zeron.open, { session = sid })
-							if type(w.captain_id) == "string" and w.captain_id ~= "" then
-								client.open_inspector(panel, w.captain_id)
-								ui.after(60, function()
-									client.open_inspector(nil, w.captain_id)
-								end)
-							end
-						end,
-						worker_pill(`↳ {role}`, w.status, false, tip),
-					}
-				end
+			if key == "" or show_sidebar:get() == false then
+				return ui.div { w = 0, h = 0, hidden = true }
 			end
 
-			if string.sub(key, 1, 4) == "cap:" and show_sidebar:get() ~= false then
-				local cap = client.captain_of(sid)
-				if cap then
-					local sum = client.crew_summary(sid) or { total = 0, running = 0, attention = 0 }
-					local total = sum.total or 0
-					local running = sum.running or 0
-					local attention = sum.attention or 0
-					local label = if total > 0 then `Captain · {total}` else "Captain"
-					return ui.row {
-						class = "captain-deck-sidebar-captain-title",
-						w_full = true,
-						h_full = true,
-						min_w = 0,
-						items = "center",
-						gap = "$space.2",
-						FadeText {
-							function(): string
-								local s = live_session(sid)
-								return if s and type(s.title) == "string" then s.title else ""
-							end,
-							grow = 1,
-							min_w = 0,
-							text_size = "$font.size.md",
-							weight = function(): string
-								return if is_strong(sid) then "$font.weight.medium" else "$font.weight.regular"
-							end,
-							color = function(): string
-								return if is_strong(sid) then "$text.primary" else "$text.secondary"
-							end,
-						},
-						ui.row {
-							class = "captain-deck-sidebar-badge",
-							shrink = 0,
-							cursor = "pointer",
-							on_click = function()
-								client.focus_chat:set(sid)
-								pcall(zeron.open, { session = sid })
-								client.open_inspector(panel, sid)
-								ui.after(60, function()
-									client.open_inspector(nil, sid)
-								end)
-							end,
-							Badge.Badge {
-								label,
-								tone = "accent",
-								size = "sm",
-								dot = running > 0 or attention > 0,
-								tabular = true,
-							},
-						},
-					}
-				end
+			local cap = client.captain_of(sid)
+			if cap then
+				local sum = client.crew_summary(sid) or { total = 0, running = 0, attention = 0 }
+				local total = sum.total or 0
+				local running = sum.running or 0
+				local attention = sum.attention or 0
+				local label = if total > 0 then `Captain · {total}` else "Captain"
+				return ui.row {
+					class = "captain-deck-sidebar-badge",
+					shrink = 0,
+					cursor = "pointer",
+					on_click = function()
+						client.focus_chat:set(sid)
+						pcall(zeron.open, { session = sid })
+						client.open_inspector(panel, sid)
+						ui.after(60, function()
+							client.open_inspector(nil, sid)
+						end)
+					end,
+					Badge.Badge {
+						label,
+						tone = "accent",
+						size = "sm",
+						dot = running > 0 or attention > 0,
+						tabular = true,
+					},
+				}
 			end
 
-			return ui.row {
-				w_full = true,
-				h_full = true,
-				min_w = 0,
-				items = "center",
-				FadeText {
-					function(): string
-						local s = live_session(sid)
-						return if s and type(s.title) == "string" then s.title else ""
+			local w = client.worker_of(sid)
+			if w then
+				local role = if type(w.role) == "string" and trim(w.role) ~= "" then trim(w.role) else "worker"
+				local task_txt = collapse_line(w.task)
+				local parent = if type(w.captain_id) == "string" and w.captain_id ~= ""
+					then client.captain_of(w.captain_id)
+					else nil
+				local parent_name = if parent and type(parent.name) == "string" and trim(parent.name) ~= ""
+					then trim(parent.name)
+					else "Captain"
+				local head_tip = if task_txt ~= "" then `{role} · {task_txt}` else role
+				local tip = `{head_tip}\nCaptain: {parent_name}`
+				return ui.row {
+					class = "captain-deck-sidebar-badge",
+					shrink = 0,
+					cursor = "pointer",
+					on_click = function()
+						local target_captain_id = w.captain_id or sid
+						client.focus_chat:set(target_captain_id)
+						pcall(zeron.open, { session = sid })
+						if type(w.captain_id) == "string" and w.captain_id ~= "" then
+							client.open_inspector(panel, w.captain_id)
+							ui.after(60, function()
+								client.open_inspector(nil, w.captain_id)
+							end)
+						end
 					end,
-					grow = 1,
-					text_size = "$font.size.md",
-					weight = function(): string
-						return if is_strong(sid) then "$font.weight.medium" else "$font.weight.regular"
-					end,
-					color = function(): string
-						return if is_strong(sid) then "$text.primary" else "$text.secondary"
-					end,
-				},
-			}
-		end, { w_full = true, h_full = true, min_w = 0 })
+					worker_pill(`↳ {role}`, w.status, false, tip),
+				}
+			end
+
+			return ui.div { w = 0, h = 0, hidden = true }
+		end)
 	end)
 
 	M.CardRow = ui.component(function(props: { session_id: string }): Node

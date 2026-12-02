@@ -96,15 +96,14 @@ local function read_strip_height(): number
 	return 0
 end
 
--- 1. Sidebar row title replacement (`.session-title` replace, fill = true)
+-- 1. Sidebar row badge (`.session-title` after — preserves native inline rename)
 zeron.place {
 	at = ".session-title",
-	fill = true,
-	replace = function(): Node
+	after = function(): Node
 		local sess = zeron.context("session")
 		local id = if type(sess) == "table" and type(sess.id) == "string" then sess.id else ""
 		local panel = zeron.context("panel")
-		return Badges.SidebarTitle { session_id = id, panel = panel }
+		return Badges.SidebarBadge { session_id = id, panel = panel }
 	end,
 }
 

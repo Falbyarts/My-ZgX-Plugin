@@ -26,9 +26,9 @@ Terinspirasi dari alur kerja **Capy Captains** (Captain jangka panjang + Attenti
    - Pemilih **Project** berada tepat di atas baris agen/model, dilengkapi *fallback* otomatis untuk `No specific project`.
    - **Dukungan gambar & file referensi** pada **Launch**, **Spawn Worker**, dan **Steer**: drag & drop file/gambar langsung ke area prompt atau tambahkan via path / **Paste Clipboard**, lengkap dengan thumbnail preview chip.
 
-4. **Composer Orchestrator Bar Anti-Overlap, Crew Inspector Ramping & Judul Worker Ter-highlight di Sidebar**
+4. **Composer Orchestrator Bar Anti-Overlap, Crew Inspector Ramping & Sidebar Badges Adaptif Tema**
    - **Composer Orchestrator Bar:** saat berada di chat Captain/Worker, tampil bar ringkas di atas composer dengan **in-flow bottom clearance** otomatis (sehingga baris streaming terbaru paling bawah dan dialog persetujuan tidak tertutup kartu), animasi status native Zeron (`working` / `input` / `failed` / `done`), panel **Permissions & Needs You** langsung di dalam kartu (`Allow` / `Deny` / `Open` / `Resolve`), serta akses cepat `Deck`, `Inspector`, dan `Hide` (bisa dimunculkan kembali 1-klik lewat restore pill mini).
-   - **Sidebar Judul Worker & Badge Captain Adaptif Tema:** badge **Captain** selalu mengikuti warna aksen Zeron (`$accent`), sementara pada baris **Worker**, role worker ter-highlight (`↳ researcher`, `↳ builder`, `↳ verifier`) langsung menggantikan judul mentah yang sempit (`ui.change` pada `.session-title`) dengan kontras terbalik native (`$zeron.primary.bg` / `$zeron.primary.text`) sehingga rapi, rata kiri, dan jelas di mode gelap maupun terang.
+   - **Sidebar Badges Adaptif Tema:** badge ditempatkan **setelah** `.session-title` sehingga fitur rename inline Zeron (menu klik kanan maupun *double-click*) dan ikon project tetap berjalan 100% normal di semua baris chat; badge **Captain** selalu mengikuti warna aksen Zeron (`$accent`), sementara pill **Worker** memakai kontras terbalik native (`$zeron.primary.bg` / `$zeron.primary.text`) dengan ringkasan task & Captain pada *tooltip*.
    - **Side Panel Crew Inspector:** tampilan ramping fokus pada monitoring live, panel **Permissions & Needs You**, *Live Digest collapsible*, dan aksi cepat *Steer* / *Spawn Worker* / *Open Deck*.
 
 5. **Permissions & Needs You (`chat.awaiting_input`), 6 Native Agent Tools & Skill Manual (`captain-deck-orchestrator`)**
@@ -61,7 +61,7 @@ Pilih salah satu cara berikut:
 1. Salin link rilis berikut:
 
    ```text
-   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.2.1
+   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.2.2
    ```
 
 2. Buka Zeron → **Settings** (ikon gerigi) → **Plugins** → klik **Install…**.
@@ -71,10 +71,10 @@ Pilih salah satu cara berikut:
 
 ### Cara 2 — Lewat File `.zeron-plugin`
 
-1. Buka [halaman rilis Captain Deck v1.2.1](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.2.1).
-2. Di bagian **Assets**, unduh `captain-deck-1.2.1.zeron-plugin` *(jangan diekstrak)*.
+1. Buka [halaman rilis Captain Deck v1.2.2](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.2.2).
+2. Di bagian **Assets**, unduh `captain-deck-1.2.2.zeron-plugin` *(jangan diekstrak)*.
 3. Buka Zeron → **Settings** → **Plugins** → klik **Install…** → klik **Choose file…**.
-4. Pilih file `captain-deck-1.2.1.zeron-plugin`.
+4. Pilih file `captain-deck-1.2.2.zeron-plugin`.
 5. Klik **Allow** / **Izinkan**, lalu ketik **`/captain`** di composer atau tekan `Ctrl+Shift+O` (`Cmd+Shift+O`).
 
 ### Cara 3 — Langsung dari Repository GitHub *(Butuh Git)*
@@ -92,6 +92,9 @@ Pilih salah satu cara berikut:
 ---
 
 ## Riwayat Pembaruan (Changelog)
+
+### v1.2.2
+- **Fix Inline Rename Chat di Sidebar:** Mengembalikan penempatan badge sidebar ke `after` `.session-title` (`Badges.SidebarBadge`) dan menghapus `replace` pada `.session-title` (serta izin `ui.change`), sehingga kolom rename inline bawaan Zeron (via klik kanan → **Rename** maupun *double-click*), tombol **Enter**/**Escape**, dan ikon project tetap berfungsi normal di semua baris chat sementara badge Captain/Worker tetap tampil.
 
 ### v1.2.1
 - **Anti-Overlap Streaming Transcript:** Menambahkan *in-flow bottom clearance spacer* pada `#chat-session` yang mengikuti tinggi live **Composer Orchestrator Bar**, serta menaikkan batas tinggi composer hingga `720px` agar baris streaming terbaru paling bawah dan prompt persetujuan native tidak pernah tertutup kartu.
@@ -134,8 +137,7 @@ Pilih salah satu cara berikut:
 
 | Izin | Kegunaan |
 | --- | --- |
-| `ui.add` | Menampilkan baris hover card, floating card & orchestrator bar di atas composer, *stream clearance spacer*, slash command `/captain`, dan menu klik-kanan chat. |
-| `ui.change` | Mengganti judul baris chat di sidebar (`.session-title`) agar baris worker menampilkan role ter-highlight sebagai judul rapi dan baris Captain menampilkan judul + badge aksen. |
+| `ui.add` | Menampilkan badge di sidebar (setelah `.session-title`), baris hover card, floating card & orchestrator bar di atas composer, *stream clearance spacer*, slash command `/captain`, dan menu klik-kanan chat. |
 | `panel.tabs` | Membuka tab **Crew Inspector** di side panel chat. |
 | `navigate` | Lompat langsung ke chat Captain atau worker dalam satu klik. |
 | `draft` | Membaca teks draft composer secara lokal untuk mendeteksi pemicu slash command `/captain`. |
