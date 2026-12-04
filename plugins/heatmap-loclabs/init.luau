@@ -482,8 +482,10 @@ local function grid(
 	overlays_ready: any,
 	cols_of: () -> number,
 	grid_w_of: () -> number,
+	grid_ref: any,
 	on_cell_enter: (day: string, first_at: number, held: any, column: number, row: number) -> (),
-	on_cell_leave: () -> ()
+	on_cell_move: (day: string, first_at: number, held: any, column: number, row: number, x: number, y: number) -> (),
+	on_cell_leave: (day: string) -> ()
 ): Node
 	local last_key = ""
 	local last_marks: { [number]: number } = {}
@@ -512,6 +514,7 @@ local function grid(
 	end
 
 	return ui.div {
+		ref = grid_ref,
 		relative = true,
 		w = grid_w_of,
 		h = GRID_H,
@@ -614,7 +617,15 @@ local function grid(
 									if inside then
 										on_cell_enter(day_str, first_at, held, column, row)
 									else
-										on_cell_leave()
+										on_cell_leave(day_str)
+									end
+								end,
+								on_pointer_move = function(ev: any)
+									if not visible() or type(ev) ~= "table" then
+										return
+									end
+									if type(ev.x) == "number" and type(ev.y) == "number" then
+										on_cell_move(day_str, first_at, held, column, row, ev.x, ev.y)
 									end
 								end,
 								ui.div {
@@ -860,7 +871,9 @@ local function Heatmap(props: any): Node
 				props.overlays_ready,
 				cols_of,
 				grid_w_of,
+				props.grid_ref,
 				props.on_cell_enter,
+				props.on_cell_move,
 				props.on_cell_leave
 			),
 		},
@@ -886,6 +899,8 @@ zeron.place {
 	at = "#chat-composer",
 	after = function(): Node
 		local right_edge = ui.ref()
+		local grid_ref = ui.ref()
+		local card_ref = ui.ref()
 		local start = grid_start()
 		local since = day_of(start)
 		local route = zeron.live("route")
@@ -896,16 +911,78 @@ zeron.place {
 		local card_expanded = ui.use_state(false)
 		local card_offset = ui.use_state(0)
 
-		local cell_hovered = false
-		local card_hovered = false
+		local hovered_day: string? = nil
+		local in_card = false
+		local in_bridge = false
 		local close_gen = 0
 		local open_gen = 0
+		local switch_gen = 0
+		local origin: { x: number, y: number }? = nil
+		local last_ptr: { x: number, y: number }? = nil
+		local pending_day: string? = nil
+		local pending_y: number? = nil
+
+		local function over_card(): boolean
+			return in_card or in_bridge
+		end
+
+		local function read_box(ref: any): { x: number, y: number, w: number, h: number }?
+			local ok, el = pcall(function(): any
+				return ref:peek()
+			end)
+			if
+				ok
+				and el ~= nil
+				and type(el.x) == "number"
+				and type(el.y) == "number"
+				and type(el.width) == "number"
+				and type(el.height) == "number"
+			then
+				return { x = el.x, y = el.y, w = el.width, h = el.height }
+			end
+			return nil
+		end
+
+		-- True while pointer `p` is moving upward from `o` inside the safe
+		-- trapezoid leading into the open card's bottom edge. Sideways and
+		-- downward moves return false immediately so cell browsing stays 0ms.
+		local function toward_card(
+			o: { x: number, y: number }?,
+			p: { x: number, y: number }?,
+			box: { x: number, y: number, w: number, h: number }?
+		): boolean
+			if not (o and p and box) then
+				return false
+			end
+			local edge_y = box.y + box.h
+			local distance = o.y - edge_y
+			local advance = o.y - p.y
+			if distance <= 0 or advance < 1.5 or advance > distance + 14 then
+				return false
+			end
+			local f = math.clamp(advance / distance, 0, 1)
+			local x0 = o.x - 10
+			local x1 = o.x + 10
+			local left_bound = x0 + ((box.x - 12) - x0) * f
+			local right_bound = x1 + ((box.x + box.w + 12) - x1) * f
+			return p.x >= left_bound and p.x <= right_bound
+		end
+
+		local function cancel_switch()
+			switch_gen += 1
+			pending_day = nil
+			pending_y = nil
+		end
 
 		local function close_card()
 			close_gen += 1
 			open_gen += 1
-			cell_hovered = false
-			card_hovered = false
+			cancel_switch()
+			hovered_day = nil
+			in_card = false
+			in_bridge = false
+			origin = nil
+			last_ptr = nil
 			if card_open:peek() then
 				card_open:set(false)
 			end
@@ -914,11 +991,14 @@ zeron.place {
 			card:set(nil)
 		end
 
-		local function close_soon()
+		local function close_soon(delay_ms: number)
 			close_gen += 1
 			local gen = close_gen
-			ui.after(260, function()
-				if gen == close_gen and not cell_hovered and not card_hovered then
+			ui.after(delay_ms, function()
+				if gen == close_gen and hovered_day == nil and not over_card() then
+					origin = nil
+					last_ptr = nil
+					cancel_switch()
 					card_open:set(false)
 					card_expanded:set(false)
 					card_offset:set(0)
@@ -927,9 +1007,8 @@ zeron.place {
 			end)
 		end
 
-		local function on_cell_enter(day: string, first_at: number, held: any, column: number, row: number)
-			close_gen += 1
-			cell_hovered = true
+		local function commit_card(day: string, first_at: number, held: any, column: number, row: number, at: { x: number, y: number }?)
+			cancel_switch()
 			local prev: any = card:peek()
 			if type(prev) ~= "table" or prev.day ~= day then
 				card_expanded:set(false)
@@ -942,22 +1021,109 @@ zeron.place {
 				column = column,
 				row = row,
 			})
+			if at then
+				origin = { x = at.x, y = at.y }
+			else
+				origin = nil
+			end
+		end
+
+		local function schedule_switch(day: string, first_at: number, held: any, column: number, row: number, delay_ms: number, y: number?)
+			switch_gen += 1
+			local gen = switch_gen
+			pending_day = day
+			pending_y = y
+			ui.after(delay_ms, function()
+				if gen == switch_gen and hovered_day == day and not over_card() then
+					commit_card(day, first_at, held, column, row, last_ptr)
+				end
+			end)
+		end
+
+		local function on_cell_enter(day: string, first_at: number, held: any, column: number, row: number)
+			close_gen += 1
+			hovered_day = day
+			local prev: any = card:peek()
 			if card_open:peek() then
+				if type(prev) == "table" and prev.day == day then
+					cancel_switch()
+					return
+				end
+				-- Moving downward away from the card, or arriving after leaving
+				-- the card (`origin == nil`): switch immediately with 0ms delay.
+				if type(prev) ~= "table" or row > prev.row or origin == nil or read_box(card_ref) == nil then
+					commit_card(day, first_at, held, column, row, last_ptr)
+					return
+				end
+				-- Same row or row above: let the immediate next pointer move
+				-- decide whether the cursor is moving sideways (0ms switch) or
+				-- upward into the card's safe corridor.
+				schedule_switch(day, first_at, held, column, row, 24, nil)
 				return
 			end
+			commit_card(day, first_at, held, column, row, last_ptr)
 			open_gen += 1
 			local gen = open_gen
-			ui.after(80, function()
-				if gen == open_gen and cell_hovered then
+			ui.after(50, function()
+				if gen == open_gen and hovered_day == day then
 					card_open:set(true)
 				end
 			end)
 		end
 
-		local function on_cell_leave()
+		local function on_cell_move(day: string, first_at: number, held: any, column: number, row: number, x: number, y: number)
+			local p = { x = x, y = y }
+			last_ptr = p
+			local prev: any = card:peek()
+			if type(prev) == "table" and prev.day == day then
+				-- Keep `origin` anchored where upward motion toward the card
+				-- begins; update freely while resting or moving horizontally/down.
+				if origin == nil or y >= origin.y then
+					origin = { x = x, y = y }
+				end
+				return
+			end
+			if not card_open:peek() or over_card() or hovered_day ~= day then
+				return
+			end
+			local box = read_box(card_ref)
+			if origin ~= nil and toward_card(origin, p, box) then
+				-- Heading upward inside the corridor toward the open card:
+				-- hold the card while advancing upward, but hand over promptly
+				-- if the cursor reverses downward or pauses on this cell.
+				if pending_day == day and pending_y ~= nil then
+					if y >= pending_y + 2 then
+						commit_card(day, first_at, held, column, row, p)
+						return
+					elseif y <= pending_y - 2 then
+						schedule_switch(day, first_at, held, column, row, 150, y)
+						return
+					end
+					return
+				end
+				schedule_switch(day, first_at, held, column, row, 150, y)
+				return
+			end
+			-- Moving sideways, downward, or outside the card's corridor:
+			-- switch instantaneously.
+			commit_card(day, first_at, held, column, row, p)
+		end
+
+		local function on_cell_leave(day: string)
+			if hovered_day ~= day then
+				return
+			end
 			open_gen += 1
-			cell_hovered = false
-			close_soon()
+			cancel_switch()
+			hovered_day = nil
+			if over_card() then
+				return
+			end
+			if card_open:peek() and origin ~= nil and last_ptr ~= nil and toward_card(origin, last_ptr, read_box(card_ref)) then
+				close_soon(160)
+			else
+				close_soon(75)
+			end
 		end
 
 		local function home(): boolean
@@ -1244,8 +1410,22 @@ zeron.place {
 			return math.clamp(cell_left + CELL / 2 - cw / 2, 0, math.max(0, bw - cw))
 		end
 
+		local CARD_GAP = 6
+		local BRIDGE_W = CELL + 14
+
+		local function bridge_left(column: number): number
+			local cols = cols_of()
+			local col_start = COLUMNS - cols
+			local bw = box_w_of()
+			local cw = math.min(CARD_W, bw)
+			local vis_col = math.max(0, column - col_start)
+			local cell_left = LABELS_W + 6 + vis_col * (CELL + GAP)
+			local cl = card_left(column)
+			return math.clamp(cell_left - cl - 7, 0, math.max(0, cw - BRIDGE_W))
+		end
+
 		local function card_bottom(row: number): number
-			return HEIGHT - (GRID_TOP + row * (CELL + GAP)) + 10
+			return HEIGHT - (GRID_TOP + row * (CELL + GAP))
 		end
 
 		local function DayCard(): Node
@@ -1257,7 +1437,7 @@ zeron.place {
 					end
 					return c.column >= COLUMNS - cols_of()
 				end,
-				HoverCard.Card {
+				ui.column {
 					absolute = true,
 					left = function(): number
 						local c = card:get()
@@ -1268,36 +1448,80 @@ zeron.place {
 						return if c then card_bottom(c.row) else 0
 					end,
 					w = card_w_of,
-					p = "$space.3",
-					gap = "$space.1",
-					pointer_events = "auto",
-					on_hover = function(inside: boolean)
-						if inside then
-							card_hovered = true
-							close_gen += 1
-						else
-							card_hovered = false
-							close_soon()
-						end
-					end,
-					ui.presence(function(): string
-						local c = card:get()
-						if not c then
-							return "empty"
-						end
-						local n = entry_n(c.held)
-						local exp = card_expanded:get()
-						return `{c.day}:{n}:{exp}`
-					end, function(key: string): Node
-						if key == "empty" then
-							return ui.div {}
-						end
-						local c = card:peek()
-						if not c then
-							return ui.div {}
-						end
-						return card_content(c, card_expanded, card_offset)
-					end, { w_full = true }),
+					gap = 0,
+					overflow = "visible",
+					pointer_events = "none",
+					HoverCard.Card {
+						ref = card_ref,
+						w_full = true,
+						p = "$space.3",
+						gap = "$space.1",
+						pointer_events = "auto",
+						on_hover = function(inside: boolean)
+							if inside then
+								in_card = true
+								origin = nil
+								close_gen += 1
+								cancel_switch()
+							else
+								in_card = false
+								if not in_bridge then
+									close_soon(60)
+								end
+							end
+						end,
+						ui.presence(function(): string
+							local c = card:get()
+							if not c then
+								return "empty"
+							end
+							local n = entry_n(c.held)
+							local exp = card_expanded:get()
+							return `{c.day}:{n}:{exp}`
+						end, function(key: string): Node
+							if key == "empty" then
+								return ui.div {}
+							end
+							local c = card:peek()
+							if not c then
+								return ui.div {}
+							end
+							return card_content(c, card_expanded, card_offset)
+						end, { w_full = true }),
+					},
+					-- Narrow invisible bridge centered strictly over the hovered
+					-- cell (not full card width) so moving straight up into the
+					-- card has 0px gap without blocking neighboring columns.
+					ui.div {
+						w_full = true,
+						h = CARD_GAP,
+						shrink = 0,
+						relative = true,
+						pointer_events = "none",
+						ui.div {
+							absolute = true,
+							top = -1,
+							left = function(): number
+								local c = card:get()
+								return if c then bridge_left(c.column) else 0
+							end,
+							w = BRIDGE_W,
+							h = CARD_GAP + 2,
+							pointer_events = "auto",
+							on_hover = function(inside: boolean)
+								if inside then
+									in_bridge = true
+									close_gen += 1
+									cancel_switch()
+								else
+									in_bridge = false
+									if not in_card then
+										close_soon(80)
+									end
+								end
+							end,
+						},
+					},
 				}
 			)
 		end
@@ -1332,10 +1556,12 @@ zeron.place {
 					cols_of = cols_of,
 					grid_w_of = grid_w_of,
 					box_w_of = box_w_of,
+					grid_ref = grid_ref,
 					refresh = function()
 						load(true)
 					end,
 					on_cell_enter = on_cell_enter,
+					on_cell_move = on_cell_move,
 					on_cell_leave = on_cell_leave,
 				},
 				DayCard(),

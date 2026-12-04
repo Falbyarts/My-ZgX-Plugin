@@ -32,7 +32,7 @@ Pilih salah satu cara berikut:
 1. Salin link rilis berikut:
 
    ```text
-   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.2
+   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.3
    ```
 
 2. Buka Zeron → **Settings** (ikon gerigi) → **Plugins** → klik **Install…**.
@@ -42,10 +42,10 @@ Pilih salah satu cara berikut:
 
 ### Cara 2 — Lewat File `.zeron-plugin`
 
-1. Buka [halaman rilis Heatmap-LocLabs v1.4.2](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.2).
-2. Di bagian **Assets**, unduh `heatmap-loclabs-1.4.2.zeron-plugin` *(jangan diekstrak)*.
+1. Buka [halaman rilis Heatmap-LocLabs v1.4.3](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.3).
+2. Di bagian **Assets**, unduh `heatmap-loclabs-1.4.3.zeron-plugin` *(jangan diekstrak)*.
 3. Buka Zeron → **Settings** → **Plugins** → klik **Install…** → klik **Choose file…**.
-4. Pilih file `heatmap-loclabs-1.4.2.zeron-plugin` yang baru diunduh.
+4. Pilih file `heatmap-loclabs-1.4.3.zeron-plugin` yang baru diunduh.
 5. Klik **Allow** / **Izinkan**, lalu buka **New Chat**.
 
 ### Cara 3 — Langsung dari Repository GitHub *(Butuh Git)*
@@ -159,6 +159,7 @@ Tidak ada izin jaringan/internet, kirim pesan, atau ubah file.
 
 ## Riwayat Versi
 
+- **1.4.3** — Memperbaiki interaksi hover pada kotak heatmap yang rapat terisi menggunakan **safe-corridor berbasis arah gerak kursor** (*trapezoid*) dan jembatan hover sempit (`24px`, celah `6px`) tepat di atas kotak aktif: kursor bisa langsung naik atau menyilang diagonal menuju tombol **+N more** di dalam kartu tanpa menutup mendadak atau dibajak kotak tetangga, sementara perpindahan ke samping/bawah tetap instan (`0ms`) dan penutupan kartu saat keluar jauh lebih cepat (`60ms`); memperbaiki *race condition* hover antar kotak yang bersentuhan dengan pelacakan `hovered_day` per hari.
 - **1.4.2** — Membuat layout heatmap responsif mengikuti lebar aktual kotak chat `#chat-composer` (saat jendela Zeron dipersempit, sidebar dilebarkan, atau panel kanan dibuka, grid otomatis menyesuaikan jumlah kolom minggu terbaru, tetap rapi di tengah tanpa meluber keluar batas composer, dengan pemotongan teks header & penyembunyian legend otomatis di ruang sempit); menambahkan indikator scope aktif di header (`N commits in <project>` saat mode **Selected project**, atau `N commits across all folders` saat mode **All folders** / **No project**).
 - **1.4.1** — Menyelaraskan warna sel heatmap dengan **Accent color** Zeron secara native (konsisten antara grid, legend, mode gelap/terang, serta tema kustom/impor); meningkatkan kartu detail hari menjadi kartu melayang interaktif tepat di atas kotak yang di-hover — tetap terbuka saat kursor masuk ke kartu dan mendukung klik **+N more** / **Show less** untuk melihat dan men-scroll sisa commit lokal hari itu (tetap 100% lokal, tanpa link eksternal maupun izin baru).
 - **1.4.0** — Menambahkan pengaturan native di **Settings → Plugins** (`Show heatmap` untuk tampil/sembunyi dan `Commit scope` untuk memilih **All folders** atau **Selected project** di composer, dengan *fallback* otomatis ke semua folder lokal saat **No project** dipilih serta dukungan project lintas perangkat); menambahkan validasi path aman Windows/POSIX dan flag/env Git aman di service; menambahkan *window visibility gate* agar plugin tidak melakukan polling saat jendela Zeron tersembunyi atau heatmap dimatikan.
