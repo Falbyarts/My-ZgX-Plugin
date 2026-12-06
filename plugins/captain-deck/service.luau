@@ -365,6 +365,21 @@ local function ensure_captain(chat_id: string, opts: any?): any
 			existing.schedule_prompt = trim(o.schedule_prompt)
 		end
 		existing.effort = non_empty(o.effort) or existing.effort
+		if non_empty(o.harness) then
+			existing.harness = non_empty(o.harness)
+		end
+		if non_empty(o.model) then
+			existing.model = non_empty(o.model)
+		end
+		if existing.virtual ~= true and not non_empty(o.harness) and not non_empty(o.model) then
+			local p, m = read_chat_meta(chat_id)
+			if p then
+				existing.harness = p
+			end
+			if m then
+				existing.model = m
+			end
+		end
 		if existing.last_activity_at == nil then
 			existing.last_activity_at = now
 		end
@@ -775,8 +790,20 @@ local function report_to_captain(worker: any, outcome: string, reply_text: strin
 	if not cap then
 		return
 	end
+	-- Interrupted workers were intentionally stopped; never waste a Captain turn reporting them.
+	if outcome == "interrupted" then
+		local existing_bucket = pending_reports[worker.captain_id]
+		if type(existing_bucket) == "table" and #existing_bucket > 0 and not has_running_workers(worker.captain_id) then
+			schedule_report_flush(worker.captain_id, 1.5, "fast")
+		end
+		return
+	end
 	local should_report = if type(worker.auto_report) == "boolean" then worker.auto_report else (cap.auto_report ~= false)
 	if not should_report then
+		return
+	end
+	-- Skip stale report if Captain already updated its digest at/after this worker finished.
+	if (tonumber(worker.updated_at) or 0) <= (tonumber(cap.last_digest_at) or 0) then
 		return
 	end
 	-- Never send a report back to the same chat to prevent self-loops.
@@ -890,6 +917,53 @@ local function trigger_handoff(worker: any, reply_text: string)
 end
 
 -- ── Top-level Zeron event listeners (fixed order, headless) ─────────────────
+
+zeron.on("model.changed", function(e: any)
+	if type(e) ~= "table" or e.default == true then
+		return
+	end
+	local chat_id = non_empty(e.chat)
+	if not chat_id then
+		return
+	end
+	local provider = non_empty(e.provider)
+	local model = non_empty(e.model)
+	local effort = non_empty(e.effort)
+	local changed = false
+	local cap = state.captains[chat_id]
+	if cap then
+		if provider and cap.harness ~= provider then
+			cap.harness = provider
+			changed = true
+		end
+		if model and cap.model ~= model then
+			cap.model = model
+			changed = true
+		end
+		if effort ~= nil and cap.effort ~= effort then
+			cap.effort = effort
+			changed = true
+		end
+	end
+	local worker = state.workers[chat_id]
+	if worker then
+		if provider and worker.harness ~= provider then
+			worker.harness = provider
+			changed = true
+		end
+		if model and worker.model ~= model then
+			worker.model = model
+			changed = true
+		end
+		if effort ~= nil and worker.effort ~= effort then
+			worker.effort = effort
+			changed = true
+		end
+	end
+	if changed then
+		save_and_emit()
+	end
+end)
 
 zeron.on("turn.started", function(e: any)
 	local chat_id = non_empty(e and e.chat)
@@ -2361,6 +2435,13 @@ zeron.tool {
 			rules = args.rules,
 			digest = args.digest,
 		})
+		if non_empty(args.digest) then
+			cap.last_digest_at = os.time()
+			-- Captain already synthesized results; discard buffered reports to avoid a duplicate wake turn.
+			pending_reports[captain_id] = nil
+			pending_flush_mode[captain_id] = nil
+			pending_flush_gen[captain_id] = (pending_flush_gen[captain_id] or 0) + 1
+		end
 		local flagged: any = nil
 		if type(args.flag_needs_you) == "table" and non_empty(args.flag_needs_you.title) then
 			flagged = add_needs_you_item(

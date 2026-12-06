@@ -61,7 +61,7 @@ Pilih salah satu cara berikut:
 1. Salin link rilis berikut:
 
    ```text
-   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.3.0
+   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.3.1
    ```
 
 2. Buka Zeron → **Settings** (ikon gerigi) → **Plugins** → klik **Install…**.
@@ -71,10 +71,10 @@ Pilih salah satu cara berikut:
 
 ### Cara 2 — Lewat File `.zeron-plugin`
 
-1. Buka [halaman rilis Captain Deck v1.3.0](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.3.0).
-2. Di bagian **Assets**, unduh `captain-deck-1.3.0.zeron-plugin` *(jangan diekstrak)*.
+1. Buka [halaman rilis Captain Deck v1.3.1](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.3.1).
+2. Di bagian **Assets**, unduh `captain-deck-1.3.1.zeron-plugin` *(jangan diekstrak)*.
 3. Buka Zeron → **Settings** → **Plugins** → klik **Install…** → klik **Choose file…**.
-4. Pilih file `captain-deck-1.3.0.zeron-plugin`.
+4. Pilih file `captain-deck-1.3.1.zeron-plugin`.
 5. Klik **Allow** / **Izinkan**, lalu ketik **`/captain`** di composer atau tekan `Ctrl+Shift+O` (`Cmd+Shift+O`).
 
 ### Cara 3 — Langsung dari Repository GitHub *(Butuh Git)*
@@ -92,6 +92,11 @@ Pilih salah satu cara berikut:
 ---
 
 ## Riwayat Pembaruan (Changelog)
+
+### v1.3.1
+- **Skip Auto-Report untuk Worker `interrupted`:** Worker yang sengaja dihentikan tidak lagi mengirim `[Captain Deck · Crew Report]` sia-sia ke Captain (sambil tetap men-flush laporan worker sibling lain yang sudah `completed`).
+- **Anti Double-Turn Setelah Digest:** Memperbarui `digest` lewat `captain_update_digest` kini otomatis membatalkan antrean auto-report lama yang sudah disintesis Captain dan menandai `last_digest_at` agar Captain tidak dibangunkan dua kali, didukung aturan eksplisit *Async vs Sync (`auto_report: false`)* di `captain-deck-orchestrator/SKILL.md`.
+- **Live Sync `harness`/`model`/`effort` pada `model.changed`:** Menambahkan listener `zeron.on("model.changed")` dan refresh metadata di `ensure_captain`, sehingga pergantian harness/model pada chat Captain atau worker langsung sinkron di `captain_status`, Deck, dan Inspector.
 
 ### v1.3.0
 - **Extreme Token Savings Engine:**

@@ -12,7 +12,7 @@ Semua plugin di repository ini gratis, *open-source*, dan berjalan **sepenuhnya 
 
 | Plugin | Ringkasan | Versi | Rilis & Panduan |
 | --- | --- | --- | --- |
-| **Captain Deck** | Dek kontrol orkestrasi multi-agent *native* Zeron yang **100% harness-agnostic** (Pi, Claude Code, Codex, OpenCode, Antigravity, Hermes, Cursor, ACP). Hadir sebagai **floating card solid** tepat di atas composer (`/captain`, `/captain review\|swarm\|compare\|new\|fleet`, `Ctrl+Shift+O`, `Ctrl+Enter`, `Esc`), lengkap dengan **Extreme Token Mode** (**Batch/Barrier Auto-Report**, **0-Token Virtual Workflow Captain + Synthesize**, compact worker prompts, default `include_replies=false`, batch `workers[]` spawn), **Effort Picker**, **Sticky Defaults & Quick Presets**, tombol cepat **Stop/Retry**, **Permissions & Needs You** (*Allow/Deny* inline), **Composer Orchestrator Bar** anti-overlap, **Crew Inspector**, 6 native agent tools, dan skill manual `captain-deck-orchestrator`. | `1.3.0` | [Panduan lengkap](docs/captain-deck.md) · [Halaman Rilis](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.3.0) |
+| **Captain Deck** | Dek kontrol orkestrasi multi-agent *native* Zeron yang **100% harness-agnostic** (Pi, Claude Code, Codex, OpenCode, Antigravity, Hermes, Cursor, ACP). Hadir sebagai **floating card solid** tepat di atas composer (`/captain`, `/captain review\|swarm\|compare\|new\|fleet`, `Ctrl+Shift+O`, `Ctrl+Enter`, `Esc`), lengkap dengan **Extreme Token Mode** (**Batch/Barrier Auto-Report**, **0-Token Virtual Workflow Captain + Synthesize**, compact worker prompts, default `include_replies=false`, batch `workers[]` spawn), **Effort Picker**, **Sticky Defaults & Quick Presets**, tombol cepat **Stop/Retry**, **Permissions & Needs You** (*Allow/Deny* inline), **Composer Orchestrator Bar** anti-overlap, **Crew Inspector**, 6 native agent tools, dan skill manual `captain-deck-orchestrator`. | `1.3.1` | [Panduan lengkap](docs/captain-deck.md) · [Halaman Rilis](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.3.1) |
 | **Heatmap-LocLabs** | Menampilkan heatmap commit Git lokal selama setahun terakhir tepat di bawah kotak chat **New Chat** (responsif mengikuti lebar kotak composer), lengkap dengan indikator scope aktif di header, warna aksen native yang sinkron di mode gelap/terang, kartu detail commit interaktif (`+N more`) saat hover, tombol **refresh**, serta pengaturan **Settings → Plugins** untuk tampil/sembunyi dan cakupan commit (**All folders** atau **Selected project**). | `1.4.3` | [Panduan lengkap](docs/heatmap-loclabs.md) · [Halaman Rilis](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.3) |
 
 ---
@@ -102,7 +102,7 @@ Masih menemukan kendala? Silakan buat **Issue** di repository ini dengan menyert
 
 ```text
 plugins/
-  captain-deck/          Plugin Captain Deck v1.3.0 (sudah ditandatangani & siap dipasang)
+  captain-deck/          Plugin Captain Deck v1.3.1 (sudah ditandatangani & siap dipasang)
   heatmap-loclabs/       Plugin Heatmap-LocLabs v1.4.3 (sudah ditandatangani & siap dipasang)
 skills/
   captain-deck-orchestrator/  Skill panduan manual-trigger untuk agent orkestrator Captain Deck

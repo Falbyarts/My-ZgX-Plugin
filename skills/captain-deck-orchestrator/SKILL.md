@@ -55,9 +55,11 @@ Depending on the harness, tools are exposed as `captain_<name>` or `captain_deck
 
 1. Call `captain_promote` once on the current chat with a concise `name`, `mission`, and shared `rules` (automatically prepended to every spawned worker).
 2. Partition the work into strictly disjoint file/module scopes so parallel writers never collide.
-3. Spawn workers in parallel via `captain_spawn_worker` (e.g. `researcher`, `builder`, `verifier`), passing `project`/`cwd`/`device` when needed and crisp `role` + `task` labels.
-4. Collect results via incoming `[Captain Deck · Worker Update]` auto-reports, or check progress with `captain_status` / `wait_for_turn`.
-5. Synthesize outcomes and write a concise summary via `captain_update_digest { digest = "..." }`.
+3. Spawn workers in parallel in ONE call via `captain_spawn_worker { workers: [...] }` (e.g. `researcher`, `builder`, `verifier`), passing `project`/`cwd`/`device` when needed and crisp `role` + `task` labels.
+4. **Anti Double-Turn Rule (CRITICAL for Token Savings)**:
+   - **Async mode (recommended)**: leave `auto_report: true` and **END YOUR TURN immediately** after spawning (do NOT call `wait_for_turn`). Captain Deck will wake you once with a single batched `[Captain Deck · Crew Report (N)]` when all workers finish.
+   - **Sync mode**: only if you explicitly want to block with `wait_for_turn` in the same turn, pass **`auto_report: false`** on `captain_spawn_worker` so Captain Deck does not wake you a second time after you already replied.
+5. Synthesize outcomes and write a concise summary via `captain_update_digest { digest = "..." }` (updating `digest` also clears any redundant pending auto-reports).
 
 ### Playbook 2: Build -> Cross-Harness Review (`handoff`)
 

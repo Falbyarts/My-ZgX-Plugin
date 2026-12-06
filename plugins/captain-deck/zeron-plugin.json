@@ -123,11 +123,11 @@
       "init.luau": "7124fa1ce6a97dd95bcd476fcdf34be8f43adf57efff84284f6b7b7116481065",
       "inspector.luau": "c8433c092f95224e05d0497677f2216af9f2521d697462cac39b9b291a238a79",
       "locales/en.json": "a2b5982af37b6314a0150733990f3201ce045c9e914d76915c21e44ce3f9c865",
-      "service.luau": "bfc8e83162eefd19b87ac992f5841a7dee8ed64c7b2b6566e40b89ae537a8392",
+      "service.luau": "dc7a58b3ca59b77919e40293592a2b7146d31d885d92bacc28c0719e5aaddbc7",
       "zeron.luau": "178b79b55566c9643b26181539b8e1348482179a169da98ba384cd66f3f8a483"
     },
     "key": "qe0KcCOqgglmdlcmQdH38lS8wk-P2wEL0lS_5m7L9II",
-    "sig": "HCq2bReO9UJea-jdq_BsSSdDbm3lZ32cMkPuITWvlkuv3QC9M-T95ZyN1CndKhTNZ2WZ2Z4OCOBJn5oSQbhMAg"
+    "sig": "qdoMnwAu6N6AhT8zqLqk_X-LExaRYWcD2J8qtkwzc1Ug0R9VnrZhvWgdaYyRCaHhehSapdY9vvXN22D8uw5qCA"
   },
   "tools": [
     {
@@ -420,5 +420,5 @@
       "name": "captain_update_digest"
     }
   ],
-  "version": "1.3.0"
+  "version": "1.3.1"
 }
