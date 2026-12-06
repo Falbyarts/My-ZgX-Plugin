@@ -32,6 +32,8 @@ local store = zeron.store("deck-v1", {
 	events = {},
 	prefs = {
 		default_auto_report = true,
+		batch_auto_report = true,
+		compact_prompts = true,
 		notify_on_attention = true,
 		default_reviewer_harness = "",
 	},
@@ -174,16 +176,38 @@ local function load_state(): any
 	if type(s.prefs) ~= "table" then
 		s.prefs = {
 			default_auto_report = true,
+			batch_auto_report = true,
+			compact_prompts = true,
 			notify_on_attention = true,
 			default_reviewer_harness = "",
 		}
 	else
+		if s.prefs.batch_auto_report == nil then
+			s.prefs.batch_auto_report = true
+		end
+		if s.prefs.compact_prompts == nil then
+			s.prefs.compact_prompts = true
+		end
 		s.prefs.default_reviewer_harness = sanitize_harness_id(s.prefs.default_reviewer_harness)
 	end
 	return s
 end
 
 local state: any = load_state()
+
+type ReportEntry = {
+	role: string,
+	task: string,
+	harness: string,
+	outcome: string,
+	chat_id: string,
+	excerpt: string,
+}
+
+local last_error_at: { [string]: number } = {}
+local pending_reports: { [string]: { ReportEntry } } = {}
+local pending_flush_gen: { [string]: number } = {}
+local pending_flush_mode: { [string]: string } = {}
 
 local function save_and_emit()
 	state.rev = (tonumber(state.rev) or 0) + 1
@@ -207,22 +231,56 @@ local function push_event(kind: string, summary: string, captain_id: string?, ch
 	end
 end
 
+local IMAGE_EXTS: { [string]: boolean } = {
+	png = true,
+	jpg = true,
+	jpeg = true,
+	webp = true,
+	gif = true,
+	bmp = true,
+	svg = true,
+}
+
+local function is_image_path(path: string): boolean
+	local ext = string.match(string.lower(path), "%.([a-z0-9]+)$")
+	return ext ~= nil and IMAGE_EXTS[ext] == true
+end
+
 local function deliver_attachments(chat_id: string, attachments: { string })
 	if type(attachments) ~= "table" or #attachments == 0 then
+		return
+	end
+	local image_attachments: { string } = {}
+	for _, p in attachments do
+		if is_image_path(p) then
+			table.insert(image_attachments, p)
+		end
+	end
+	if #image_attachments == 0 then
 		return
 	end
 	local ok, err = pcall(function()
 		return zeron.send_message({
 			chat = chat_id,
-			text = "Reference images/files attached for this task.",
-			attachments = attachments,
-			mode = "queue",
+			text = "Reference image(s).",
+			attachments = image_attachments,
+			mode = "steer",
 		}):await()
 	end)
 	if not ok then
+		ok, err = pcall(function()
+			return zeron.send_message({
+				chat = chat_id,
+				text = "Reference image(s).",
+				attachments = image_attachments,
+				mode = "queue",
+			}):await()
+		end)
+	end
+	if not ok then
 		local w = state.workers[chat_id]
 		local cap_id = if w then w.captain_id elseif state.captains[chat_id] then chat_id else nil
-		local msg = `Could not attach {#attachments} reference file(s) to {chat_id}: {tostring(err)}`
+		local msg = `Could not attach {#image_attachments} reference image(s) to {chat_id}: {tostring(err)}`
 		print(`captain-deck: {msg}`)
 		push_event("attachments_notice", msg, cap_id, chat_id)
 	end
@@ -265,7 +323,11 @@ local function build_worker_prompt(captain: any?, role: string, task: string, pr
 		table.insert(parts, `[Captain Rules — {captain.name or "Captain"}]\n{trim(captain.rules)}`)
 	end
 	table.insert(parts, trim(prompt))
-	return table.concat(parts, "\n\n")
+	local out = table.concat(parts, "\n\n")
+	if not (state.prefs and state.prefs.compact_prompts == false) then
+		out ..= "\n\n[Output format: concise <=120 words — Result, Files, Verification, Blockers.]"
+	end
+	return out
 end
 
 local function ensure_captain(chat_id: string, opts: any?): any
@@ -302,6 +364,10 @@ local function ensure_captain(chat_id: string, opts: any?): any
 		if o.schedule_prompt ~= nil then
 			existing.schedule_prompt = trim(o.schedule_prompt)
 		end
+		existing.effort = non_empty(o.effort) or existing.effort
+		if existing.last_activity_at == nil then
+			existing.last_activity_at = now
+		end
 		existing.updated_at = now
 		return existing
 	end
@@ -316,6 +382,7 @@ local function ensure_captain(chat_id: string, opts: any?): any
 	local cap = {
 		chat_id = chat_id,
 		name = non_empty(o.name) or "Captain",
+		virtual = if o.virtual == true then true else nil,
 		mission = trim(o.mission or ""),
 		rules = trim(o.rules or ""),
 		digest = trim(o.digest or ""),
@@ -325,12 +392,14 @@ local function ensure_captain(chat_id: string, opts: any?): any
 		fallback_project = non_empty(o.fallback_project),
 		harness = harness,
 		model = model,
+		effort = non_empty(o.effort),
 		status = "idle",
 		auto_report = if type(o.auto_report) == "boolean" then o.auto_report else default_auto,
 		notify_attention = if type(o.notify_attention) == "boolean" then o.notify_attention else true,
 		schedule_mins = 0,
 		schedule_prompt = "",
 		last_wake_at = 0,
+		last_activity_at = now,
 		needs_you = {},
 		created_at = now,
 		updated_at = now,
@@ -519,6 +588,8 @@ local function spawn_worker_internal(args: any): any
 		task = task,
 		harness = harness,
 		model = model,
+		effort = non_empty(args.effort),
+		last_prompt = clip(raw_prompt, 2000),
 		status = "running",
 		auto_report = if type(args.auto_report) == "boolean" then args.auto_report else nil,
 		last_reply = "",
@@ -531,6 +602,7 @@ local function spawn_worker_internal(args: any): any
 	}
 	state.workers[chat_id] = worker
 	cap.updated_at = now
+	cap.last_activity_at = now
 	local hlabel = harness or "default"
 	push_event("worker_spawned", `Spawned {role} ({hlabel}): {task}`, captain_id, chat_id)
 	deliver_attachments(chat_id, attachments)
@@ -584,12 +656,118 @@ local function create_captain_internal(args: any): any
 		notify_attention = args.notify_attention,
 		harness = non_empty(args.harness),
 		model = non_empty(args.model),
+		effort = non_empty(args.effort),
 	})
 	cap.status = "running"
 	push_event("captain_created", `Launched Captain "{cap.name}" ({cap.harness or "default"})`, chat_id, chat_id)
 	deliver_attachments(chat_id, attachments)
 	save_and_emit()
 	return cap
+end
+
+local function extract_compact_report(reply_text: any, max_len: number): string
+	local t = trim(reply_text)
+	if t == "" then
+		return ""
+	end
+	if #t <= max_len then
+		return t
+	end
+	local lower = string.lower(t)
+	local best_pos: number? = nil
+	for _, pat in { "\n## summary", "\n### summary", "\nsummary:", "\nresult:", "\n## result" } do
+		local pos = string.find(lower, pat, 1, true)
+		while pos do
+			local next_pos = string.find(lower, pat, pos + 1, true)
+			if not next_pos then
+				if (#t - pos) <= max_len then
+					best_pos = pos + 1
+				end
+				break
+			end
+			pos = next_pos
+		end
+	end
+	if best_pos then
+		local section = trim(string.sub(t, best_pos))
+		if section ~= "" and #section <= max_len then
+			return section
+		end
+	end
+	local budget = math.max(16, max_len - 4)
+	local tail = string.sub(t, #t - budget + 1)
+	local nl = string.find(tail, "\n", 1, true)
+	if nl and nl <= math.floor(budget * 0.35) then
+		local after_nl = trim(string.sub(tail, nl + 1))
+		if after_nl ~= "" then
+			return "…" .. after_nl
+		end
+	end
+	local sp = string.find(tail, "%s")
+	if sp and sp <= 32 then
+		local after_sp = trim(string.sub(tail, sp + 1))
+		if after_sp ~= "" then
+			return "…" .. after_sp
+		end
+	end
+	return "…" .. trim(tail)
+end
+
+local function has_running_workers(captain_id: string): boolean
+	for _, w in state.workers do
+		if w.captain_id == captain_id and w.status == "running" then
+			return true
+		end
+	end
+	return false
+end
+
+local function flush_pending_reports(captain_id: string)
+	pending_flush_gen[captain_id] = (pending_flush_gen[captain_id] or 0) + 1
+	pending_flush_mode[captain_id] = nil
+	local entries = pending_reports[captain_id]
+	pending_reports[captain_id] = nil
+	if type(entries) ~= "table" or #entries == 0 then
+		return
+	end
+	local cap = state.captains[captain_id]
+	if not cap or cap.virtual == true then
+		return
+	end
+	local blocks: { string } = { `[Captain Deck · Crew Report ({#entries})]` }
+	for i, entry in entries do
+		local line = `{i}. {entry.role} | {entry.task} | {entry.harness} | {entry.outcome} | Chat: {entry.chat_id}`
+		if entry.excerpt ~= "" then
+			line ..= `\n{entry.excerpt}`
+		end
+		table.insert(blocks, line)
+	end
+	local combined = table.concat(blocks, "\n\n")
+	local ok, err = pcall(function()
+		zeron.send_message({
+			chat = captain_id,
+			text = combined,
+			mode = "queue",
+		}):await()
+	end)
+	if not ok then
+		push_event("report_failed", `Could not batch-report {#entries} worker(s) to {cap.name}: {tostring(err)}`, captain_id, captain_id)
+	else
+		push_event("reported", `Batch-reported {#entries} worker(s) -> {cap.name}`, captain_id, captain_id)
+	end
+	save_and_emit()
+end
+
+local function schedule_report_flush(captain_id: string, delay_secs: number, mode: string)
+	local gen = (pending_flush_gen[captain_id] or 0) + 1
+	pending_flush_gen[captain_id] = gen
+	pending_flush_mode[captain_id] = mode
+	zeron.task(function()
+		zeron.sleep(delay_secs):await()
+		if pending_flush_gen[captain_id] == gen then
+			flush_pending_reports(captain_id)
+		end
+	end)
 end
 
 local function report_to_captain(worker: any, outcome: string, reply_text: string)
@@ -605,7 +783,45 @@ local function report_to_captain(worker: any, outcome: string, reply_text: strin
 	if worker.captain_id == worker.chat_id then
 		return
 	end
-	local excerpt = clip(reply_text, 900)
+	local excerpt = extract_compact_report(reply_text, 600)
+	if cap.virtual == true then
+		local summary_line = `[{worker.role} ({worker.harness or "default"}) · {outcome}] {worker.task}`
+		if excerpt ~= "" then
+			summary_line ..= `\n{excerpt}`
+		end
+		local existing_digest = trim(cap.digest or "")
+		cap.digest = if existing_digest ~= "" then `{existing_digest}\n\n{summary_line}` else summary_line
+		cap.updated_at = os.time()
+		push_event("reported", `Logged {worker.role} ({outcome}) to virtual digest`, worker.captain_id, worker.chat_id)
+		if not has_running_workers(worker.captain_id) and cap.notify_attention ~= false then
+			try_notify(`Crew finished · {cap.name}`, `All workers finished for "{cap.name}".`, worker.chat_id)
+		end
+		return
+	end
+
+	local use_batch = not (state.prefs and state.prefs.batch_auto_report == false)
+	if use_batch then
+		local bucket = pending_reports[worker.captain_id]
+		if type(bucket) ~= "table" then
+			bucket = {}
+			pending_reports[worker.captain_id] = bucket
+		end
+		table.insert(bucket, {
+			role = worker.role,
+			task = worker.task,
+			harness = worker.harness or "default",
+			outcome = outcome,
+			chat_id = worker.chat_id,
+			excerpt = excerpt,
+		})
+		if not has_running_workers(worker.captain_id) then
+			schedule_report_flush(worker.captain_id, 1.5, "fast")
+		elseif pending_flush_mode[worker.captain_id] == nil then
+			schedule_report_flush(worker.captain_id, 45, "barrier_cap")
+		end
+		return
+	end
+
 	local header = `[Captain Deck · Worker Update]\nRole: {worker.role} | Task: {worker.task} | Harness: {worker.harness or "default"} | Outcome: {outcome} | Chat: {worker.chat_id}`
 	local body = if excerpt ~= "" then `{header}\n\nSummary:\n{excerpt}` else header
 	local ok, err = pcall(function()
@@ -635,11 +851,20 @@ local function trigger_handoff(worker: any, reply_text: string)
 	end)
 	local cap = state.captains[worker.captain_id]
 	local handoff_attachments = stage.attachments
-	if (type(handoff_attachments) ~= "table" or #handoff_attachments == 0) and cap and type(cap.pending_workflow) == "table" then
-		handoff_attachments = cap.pending_workflow.attachments
+	if (type(handoff_attachments) ~= "table" or #handoff_attachments == 0) and cap then
+		if type(cap.workflow_attachments) == "table" and worker.workflow_id then
+			handoff_attachments = cap.workflow_attachments[worker.workflow_id]
+		elseif type(cap.pending_workflow) == "table" then
+			handoff_attachments = cap.pending_workflow.attachments
+		end
 	end
-	if cap and cap.pending_workflow ~= nil then
-		cap.pending_workflow = nil
+	if cap then
+		if type(cap.workflow_attachments) == "table" and worker.workflow_id then
+			cap.workflow_attachments[worker.workflow_id] = nil
+		end
+		if cap.pending_workflow ~= nil then
+			cap.pending_workflow = nil
+		end
 	end
 	local ok, result = pcall(spawn_worker_internal, {
 		captain_id = worker.captain_id,
@@ -671,6 +896,7 @@ zeron.on("turn.started", function(e: any)
 	if not chat_id then
 		return
 	end
+	last_error_at[chat_id] = nil
 	local now = os.time()
 	local changed = false
 	local worker = state.workers[chat_id]
@@ -680,12 +906,17 @@ zeron.on("turn.started", function(e: any)
 		worker.updated_at = now
 		worker.last_error = nil
 		worker.pending_input = nil
+		local parent = state.captains[worker.captain_id]
+		if parent then
+			parent.last_activity_at = now
+		end
 		changed = true
 	end
 	local cap = state.captains[chat_id]
 	if cap then
 		cap.status = "running"
 		cap.updated_at = now
+		cap.last_activity_at = now
 		cap.pending_input = nil
 		changed = true
 	end
@@ -708,10 +939,17 @@ zeron.on("turn.finished", function(e: any)
 		cap.status = if outcome == "completed" then "idle" else outcome
 		cap.pending_input = nil
 		cap.updated_at = now
+		cap.last_activity_at = now
 		if outcome == "errored" or outcome == "limited" then
-			push_event("captain_error", `Captain "{cap.name}" finished with {outcome}`, chat_id, chat_id)
-			if cap.notify_attention ~= false then
-				try_notify(`Captain {cap.name} · {outcome}`, if reply ~= "" then reply else "Open chat to inspect.", chat_id)
+			local dup = outcome == "errored" and last_error_at[chat_id] ~= nil and (now - last_error_at[chat_id]) < 5
+			if not dup then
+				if outcome == "errored" then
+					last_error_at[chat_id] = now
+				end
+				push_event("captain_error", `Captain "{cap.name}" finished with {outcome}`, chat_id, chat_id)
+				if cap.notify_attention ~= false then
+					try_notify(`Captain {cap.name} · {outcome}`, if reply ~= "" then reply else "Open chat to inspect.", chat_id)
+				end
 			end
 		end
 		save_and_emit()
@@ -734,6 +972,20 @@ zeron.on("turn.finished", function(e: any)
 		worker.last_error = nil
 	end
 
+	local parent = state.captains[worker.captain_id]
+	if parent then
+		parent.last_activity_at = now
+	end
+
+	local dup_error = outcome == "errored" and last_error_at[chat_id] ~= nil and (now - last_error_at[chat_id]) < 5
+	if dup_error then
+		save_and_emit()
+		return
+	end
+	if outcome == "errored" then
+		last_error_at[chat_id] = now
+	end
+
 	push_event("worker_finished", `{worker.role} ({worker.harness or "default"}) {outcome}: {worker.task}`, worker.captain_id, chat_id)
 	save_and_emit()
 
@@ -743,7 +995,6 @@ zeron.on("turn.finished", function(e: any)
 	end
 
 	if outcome == "errored" or outcome == "limited" then
-		local parent = state.captains[worker.captain_id]
 		if parent and parent.notify_attention ~= false then
 			try_notify(`Worker {outcome} · {worker.role}`, `{worker.task}`, chat_id)
 		end
@@ -759,18 +1010,30 @@ zeron.on("turn.errored", function(e: any)
 		return
 	end
 	local now = os.time()
+	if last_error_at[chat_id] ~= nil and (now - last_error_at[chat_id]) < 5 then
+		return
+	end
+	last_error_at[chat_id] = now
+
 	local reply = clip(e and e.reply or "", MAX_REPLY)
 	local worker = state.workers[chat_id]
 	if worker then
 		worker.status = "errored"
 		worker.pending_input = nil
 		worker.updated_at = now
+		if reply ~= "" then
+			worker.last_reply = reply
+		end
 		worker.last_error = if reply ~= "" then clip(reply, 240) else "Turn errored"
 		push_event("worker_errored", `{worker.role} errored: {worker.task}`, worker.captain_id, chat_id)
 		local parent = state.captains[worker.captain_id]
-		if parent and parent.notify_attention ~= false then
-			try_notify(`Worker errored · {worker.role}`, worker.task, chat_id)
+		if parent then
+			parent.last_activity_at = now
+			if parent.notify_attention ~= false then
+				try_notify(`Worker errored · {worker.role}`, worker.task, chat_id)
+			end
 		end
+		report_to_captain(worker, "errored", reply)
 		save_and_emit()
 		return
 	end
@@ -779,7 +1042,11 @@ zeron.on("turn.errored", function(e: any)
 		cap.status = "errored"
 		cap.pending_input = nil
 		cap.updated_at = now
+		cap.last_activity_at = now
 		push_event("captain_errored", `Captain "{cap.name}" errored`, chat_id, chat_id)
+		if cap.notify_attention ~= false then
+			try_notify(`Captain errored · {cap.name}`, if reply ~= "" then reply else "Open chat to inspect.", chat_id)
+		end
 		save_and_emit()
 	end
 end)
@@ -822,9 +1089,12 @@ zeron.on("chat.awaiting_input", function(e: any)
 		local summary_detail = pending_input.title or worker.task
 		push_event("awaiting_input", `{worker.role} needs your input: {summary_detail}`, worker.captain_id, chat_id)
 		local parent = state.captains[worker.captain_id]
-		if parent and parent.notify_attention ~= false then
-			local notif_body = pending_input.detail or pending_input.title or worker.task
-			try_notify(`Needs input · {worker.role}`, notif_body, chat_id)
+		if parent then
+			parent.last_activity_at = now
+			if parent.notify_attention ~= false then
+				local notif_body = pending_input.detail or pending_input.title or worker.task
+				try_notify(`Needs input · {worker.role}`, notif_body, chat_id)
+			end
 		end
 		save_and_emit()
 		return
@@ -834,6 +1104,7 @@ zeron.on("chat.awaiting_input", function(e: any)
 		cap.status = "awaiting_input"
 		cap.pending_input = pending_input
 		cap.updated_at = now
+		cap.last_activity_at = now
 		local summary = if pending_input.title
 			then `Captain "{cap.name}" awaits your input: {pending_input.title}`
 			else `Captain "{cap.name}" awaits your input`
@@ -889,8 +1160,16 @@ zeron.every(60, function()
 	for cid, cap in state.captains do
 		local mins = tonumber(cap.schedule_mins) or 0
 		local prompt = trim(cap.schedule_prompt or "")
-		if mins >= 5 and prompt ~= "" and cap.status ~= "running" and cap.status ~= "awaiting_input" then
-			local last = tonumber(cap.last_wake_at) or 0
+		local last = tonumber(cap.last_wake_at) or 0
+		local last_act = tonumber(cap.last_activity_at) or 0
+		if
+			cap.virtual ~= true
+			and mins >= 5
+			and prompt ~= ""
+			and cap.status ~= "running"
+			and cap.status ~= "awaiting_input"
+			and last_act > last
+		then
 			if now - last >= mins * 60 then
 				cap.last_wake_at = now
 				local ok, err = pcall(function()
@@ -925,6 +1204,12 @@ zeron.serve("sync_settings", function(args: any)
 		if type(args.default_auto_report) == "boolean" then
 			state.prefs.default_auto_report = args.default_auto_report
 		end
+		if type(args.batch_auto_report) == "boolean" then
+			state.prefs.batch_auto_report = args.batch_auto_report
+		end
+		if type(args.compact_prompts) == "boolean" then
+			state.prefs.compact_prompts = args.compact_prompts
+		end
 		if type(args.notify_on_attention) == "boolean" then
 			state.prefs.notify_on_attention = args.notify_on_attention
 		end
@@ -953,27 +1238,47 @@ zeron.serve("probe_harnesses", function(args: any)
 		end
 	end
 
-	local out: { any } = {}
-	for _, entry in ids do
-		local ok, models = pcall(function()
-			return zeron.models(entry.id):await()
-		end)
-		local list = if ok and type(models) == "table" then models else {}
-		local slim: { any } = {}
-		for _, m in list do
-			if type(m) == "table" and non_empty(m.id) then
-				table.insert(slim, {
-					id = m.id,
-					label = non_empty(m.label) or m.id,
-					efforts = if type(m.efforts) == "table" then m.efforts else {},
-				})
+	local results: { [number]: any } = {}
+	local pending = #ids
+	for i, entry in ids do
+		zeron.task(function()
+			local ok, models = pcall(function()
+				return zeron.models(entry.id):await()
+			end)
+			local list = if ok and type(models) == "table" then models else {}
+			local slim: { any } = {}
+			for _, m in list do
+				if type(m) == "table" and non_empty(m.id) then
+					table.insert(slim, {
+						id = m.id,
+						label = non_empty(m.label) or m.id,
+						efforts = if type(m.efforts) == "table" then m.efforts else {},
+					})
+				end
 			end
-		end
-		table.insert(out, {
+			results[i] = {
+				id = entry.id,
+				label = entry.label,
+				has_models = #slim > 0,
+				models = slim,
+			}
+			pending -= 1
+		end)
+	end
+
+	local waited = 0
+	while pending > 0 and waited < 8 do
+		zeron.sleep(0.05):await()
+		waited += 0.05
+	end
+
+	local out: { any } = {}
+	for i, entry in ids do
+		table.insert(out, results[i] or {
 			id = entry.id,
 			label = entry.label,
-			has_models = #slim > 0,
-			models = slim,
+			has_models = false,
+			models = {},
 		})
 	end
 	return { harnesses = out }
@@ -1015,6 +1320,9 @@ zeron.serve("remove_captain", function(args: any)
 		state.captains[chat_id] = nil
 		table.insert(chat_ids, chat_id)
 	end
+	pending_reports[chat_id] = nil
+	pending_flush_mode[chat_id] = nil
+	pending_flush_gen[chat_id] = (pending_flush_gen[chat_id] or 0) + 1
 	local to_remove: { string } = {}
 	for wid, w in state.workers do
 		if w.captain_id == chat_id then
@@ -1067,8 +1375,10 @@ zeron.serve("attach_worker", function(args: any)
 		workflow_id = nil,
 		next_stage = nil,
 	}
+	state.captains[worker_chat] = nil
 	state.workers[worker_chat] = worker
 	cap.updated_at = now
+	cap.last_activity_at = now
 	push_event("worker_attached", `Attached {worker.role} -> {cap.name}`, captain_id, worker_chat)
 	save_and_emit()
 	return worker
@@ -1294,6 +1604,12 @@ zeron.serve("clear_all", function(args: any)
 
 	state.captains = {}
 	state.workers = {}
+	last_error_at = {}
+	pending_reports = {}
+	pending_flush_mode = {}
+	for cid, gen in pending_flush_gen do
+		pending_flush_gen[cid] = gen + 1
+	end
 
 	if type(args) == "table" and args.include_events == true then
 		state.events = {}
@@ -1332,7 +1648,7 @@ zeron.serve("prune_deleted", function(args: any)
 
 	for cid, cap in state.captains do
 		local age = now - (tonumber(cap.created_at) or 0)
-		if not valid[cid] and age >= GRACE_SECONDS then
+		if cap.virtual ~= true and not valid[cid] and age >= GRACE_SECONDS then
 			state.captains[cid] = nil
 			removed_captains += 1
 		end
@@ -1341,7 +1657,9 @@ zeron.serve("prune_deleted", function(args: any)
 	for wid, w in state.workers do
 		local age = now - (tonumber(w.created_at) or 0)
 		local missing_self = not valid[wid] and age >= GRACE_SECONDS
-		local missing_parent = w.captain_id and not state.captains[w.captain_id] and not valid[w.captain_id]
+		local parent_cap = if w.captain_id then state.captains[w.captain_id] else nil
+		local is_virtual_parent = parent_cap ~= nil and parent_cap.virtual == true
+		local missing_parent = w.captain_id and not is_virtual_parent and not parent_cap and not valid[w.captain_id]
 		if missing_self or missing_parent then
 			state.workers[wid] = nil
 			removed_workers += 1
@@ -1377,26 +1695,69 @@ zeron.serve("launch_workflow", function(args: any)
 	local cwd = non_empty(args.cwd)
 	local attachments = normalize_attachments(args and args.attachments)
 
-	-- Either reuse an existing Captain or launch a dedicated Captain thread.
+	-- Either reuse an existing Captain or launch a dedicated / virtual Captain thread.
 	local captain_id = non_empty(args.captain_id)
+	local created_virtual_cap = false
 	if not captain_id then
 		local cap_name = non_empty(args.captain_name) or clip(task, 36)
-		local cap = create_captain_internal({
-			name = cap_name,
-			mission = task,
-			rules = trim(args.rules or ""),
-			harness = non_empty(args.captain_harness) or non_empty(args.primary_harness),
-			model = non_empty(args.captain_model) or non_empty(args.primary_model),
-			project = project,
-			device = device,
-			fallback_project = fallback_project,
-			cwd = cwd,
-			attachments = attachments,
-			prompt = `You are the Captain coordinating workflow "{preset}" for:\n\n{task}\n\nCaptain Deck is spawning your crew right now and will auto-report each worker's completion here. Wait for crew reports, synthesize results, and flag any blockers with captain_update_digest.`,
-		})
-		captain_id = cap.chat_id
+		local cap_harness = non_empty(args.captain_harness) or non_empty(args.primary_harness)
+		local cap_model = non_empty(args.captain_model) or non_empty(args.primary_model)
+		local cap_effort = non_empty(args.captain_effort) or non_empty(args.primary_effort)
+		if args.virtual_captain ~= false then
+			local vcap_id = next_id("vcap")
+			local now = os.time()
+			local default_auto = if state.prefs and state.prefs.default_auto_report == false then false else true
+			state.captains[vcap_id] = {
+				chat_id = vcap_id,
+				name = cap_name,
+				virtual = true,
+				mission = task,
+				rules = trim(args.rules or ""),
+				digest = "",
+				project = project,
+				device = device,
+				fallback_project = fallback_project,
+				cwd = cwd,
+				harness = cap_harness,
+				model = cap_model,
+				effort = cap_effort,
+				status = "idle",
+				auto_report = if type(args.auto_report) == "boolean" then args.auto_report else default_auto,
+				notify_attention = if type(args.notify_attention) == "boolean" then args.notify_attention else true,
+				schedule_mins = 0,
+				schedule_prompt = "",
+				last_wake_at = 0,
+				last_activity_at = now,
+				needs_you = {},
+				created_at = now,
+				updated_at = now,
+			}
+			push_event("captain_created", `Created virtual Captain "{cap_name}"`, vcap_id, vcap_id)
+			captain_id = vcap_id
+			created_virtual_cap = true
+		else
+			local cap = create_captain_internal({
+				name = cap_name,
+				mission = task,
+				rules = trim(args.rules or ""),
+				harness = cap_harness,
+				model = cap_model,
+				effort = cap_effort,
+				project = project,
+				device = device,
+				fallback_project = fallback_project,
+				cwd = cwd,
+				auto_report = args.auto_report,
+				notify_attention = args.notify_attention,
+				attachments = attachments,
+				prompt = `You are the Captain coordinating workflow "{preset}" for:\n\n{task}\n\nCaptain Deck is spawning your crew right now and will auto-report each worker's completion here. Wait for crew reports, synthesize results, and flag any blockers with captain_update_digest.`,
+			})
+			captain_id = cap.chat_id
+		end
 	end
 
+	local primary_effort = non_empty(args.primary_effort)
+	local secondary_effort = non_empty(args.secondary_effort)
 	local spawned: { any } = {}
 	if preset == "build_review" then
 		local reviewer_harness = non_empty(args.secondary_harness)
@@ -1405,22 +1766,22 @@ zeron.serve("launch_workflow", function(args: any)
 		end
 		local cap_obj = if captain_id then state.captains[captain_id] else nil
 		if cap_obj and #attachments > 0 then
-			cap_obj.pending_workflow = {
-				workflow_id = workflow_id,
-				preset = preset,
-				attachments = attachments,
-			}
+			if type(cap_obj.workflow_attachments) ~= "table" then
+				cap_obj.workflow_attachments = {}
+			end
+			cap_obj.workflow_attachments[workflow_id] = attachments
 		end
 		local review_prompt = "Review the work just completed for this task (read-only; do NOT edit files or commit unless asked):\n\nOriginal Task:\n"
 			.. task
 			.. "\n\nBuilder Report:\n{{REPORT}}\n\nInspect the actual files, git status, and git diff carefully. List each issue as Critical or Minor with exact file paths and line numbers, and state whether it is ready to merge."
-		local w = spawn_worker_internal({
+		local ok_b, w_or_err = pcall(spawn_worker_internal, {
 			captain_id = captain_id,
 			role = "builder",
 			task = clip(task, 72),
 			prompt = `Build the following task cleanly, run verification checks/tests, and summarize every file changed:\n\n{task}`,
 			harness = non_empty(args.primary_harness),
 			model = non_empty(args.primary_model),
+			effort = primary_effort,
 			project = project,
 			fallback_project = fallback_project,
 			device = device,
@@ -1432,6 +1793,7 @@ zeron.serve("launch_workflow", function(args: any)
 				task = `Review: {clip(task, 60)}`,
 				harness = reviewer_harness,
 				model = non_empty(args.secondary_model),
+				effort = secondary_effort,
 				project = project,
 				fallback_project = fallback_project,
 				device = device,
@@ -1440,7 +1802,14 @@ zeron.serve("launch_workflow", function(args: any)
 				prompt_template = review_prompt,
 			},
 		})
-		table.insert(spawned, w)
+		if not ok_b then
+			if created_virtual_cap and captain_id then
+				state.captains[captain_id] = nil
+				save_and_emit()
+			end
+			error(tostring(w_or_err), 0)
+		end
+		table.insert(spawned, w_or_err)
 	elseif preset == "fanout" then
 		local raw_lines = trim(args.subtasks or "")
 		local subtasks: { string } = {}
@@ -1464,6 +1833,7 @@ zeron.serve("launch_workflow", function(args: any)
 				prompt = `Overall goal:\n{task}\n\nYour dedicated subtask (#{i}):\n{sub}\n\nFocus strictly on this subtask and report a crisp summary of changes and verification.`,
 				harness = non_empty(args.primary_harness),
 				model = non_empty(args.primary_model),
+				effort = primary_effort,
 				project = project,
 				fallback_project = fallback_project,
 				device = device,
@@ -1478,6 +1848,10 @@ zeron.serve("launch_workflow", function(args: any)
 			end
 		end
 		if #spawned == 0 then
+			if created_virtual_cap and captain_id then
+				state.captains[captain_id] = nil
+				save_and_emit()
+			end
 			error("Failed to spawn any fanout workers", 0)
 		end
 	elseif preset == "compare" then
@@ -1489,9 +1863,9 @@ zeron.serve("launch_workflow", function(args: any)
 			return `[Compare 2 Agents Mode — {candidate_label} (running in parallel with {peer_label})]\n\n`
 				.. `Task:\n{task}\n\n`
 				.. `Safety & Comparison Guidelines:\n`
-				.. `1. Another candidate agent is evaluating/solving this same task in parallel.\n`
-				.. `2. Do NOT run destructive git commands (never run git reset --hard, git clean, git checkout --, or force-commit).\n`
-				.. `3. Keep any workspace edits minimal and well-isolated, or provide a complete, self-contained proposed patch if concurrent file edits would conflict.\n`
+				.. `1. Read-only analysis & proposed patch ONLY: do NOT create, edit, delete, or mutate any working-tree files directly (another candidate shares this cwd).\n`
+				.. `2. Do NOT run destructive or mutating git commands (never run git reset --hard, git clean, git checkout --, git commit, or apply patches to disk).\n`
+				.. `3. Provide your complete solution as a self-contained proposed patch/diff in your response.\n`
 				.. `4. Conclude your response with a structured comparison block:\n`
 				.. `   - Approach Summary\n`
 				.. `   - Files / Changes Proposed\n`
@@ -1504,6 +1878,7 @@ zeron.serve("launch_workflow", function(args: any)
 			prompt = build_compare_prompt("Candidate A", "Candidate B"),
 			harness = h1,
 			model = non_empty(args.primary_model),
+			effort = primary_effort,
 			project = project,
 			fallback_project = fallback_project,
 			device = device,
@@ -1524,6 +1899,7 @@ zeron.serve("launch_workflow", function(args: any)
 			prompt = build_compare_prompt("Candidate B", "Candidate A"),
 			harness = h2,
 			model = non_empty(args.secondary_model),
+			effort = secondary_effort,
 			project = project,
 			fallback_project = fallback_project,
 			device = device,
@@ -1538,6 +1914,10 @@ zeron.serve("launch_workflow", function(args: any)
 		end
 
 		if #spawned == 0 then
+			if created_virtual_cap and captain_id then
+				state.captains[captain_id] = nil
+				save_and_emit()
+			end
 			error("Failed to spawn any comparison workers", 0)
 		end
 	end
@@ -1545,6 +1925,203 @@ zeron.serve("launch_workflow", function(args: any)
 	push_event("workflow_launched", `Launched {preset} workflow ({#spawned} worker(s))`, captain_id, captain_id)
 	save_and_emit()
 	return { captain_id = captain_id, workflow_id = workflow_id, workers = spawned }
+end)
+
+zeron.serve("materialize_captain", function(args: any)
+	local a = if type(args) == "table" then args else {}
+	local captain_id = non_empty(a.captain_id)
+	if not captain_id then
+		error("captain_id is required", 0)
+	end
+	local old_cap = state.captains[captain_id]
+	if not old_cap then
+		error("Captain not found", 0)
+	end
+	if old_cap.virtual ~= true then
+		return { ok = true, chat_id = captain_id, captain = old_cap }
+	end
+
+	local lines: { string } = {
+		`[Captain Synthesis — {old_cap.name or "Captain"}]`,
+		`Mission: {if trim(old_cap.mission) ~= "" then trim(old_cap.mission) else "(none)"}`,
+	}
+	if non_empty(old_cap.rules) then
+		table.insert(lines, `Shared Rules:\n{trim(old_cap.rules)}`)
+	end
+	if non_empty(old_cap.digest) then
+		table.insert(lines, `Digest:\n{trim(old_cap.digest)}`)
+	end
+
+	local worker_lines: { string } = {}
+	for _, w in state.workers do
+		if w.captain_id == captain_id then
+			local detail = extract_compact_report(w.last_reply, 600)
+			if detail == "" and non_empty(w.last_error) then
+				detail = `Error: {w.last_error}`
+			end
+			local entry = `- {w.role} ({w.harness or "default"}) [{w.status}] {w.task} (chat: {w.chat_id})`
+			if detail ~= "" then
+				entry ..= `\n  {detail}`
+			end
+			table.insert(worker_lines, entry)
+		end
+	end
+	if #worker_lines > 0 then
+		table.insert(lines, "Crew Results:\n" .. table.concat(worker_lines, "\n\n"))
+	end
+
+	local custom_prompt = non_empty(a.prompt)
+	if custom_prompt then
+		table.insert(lines, custom_prompt)
+	else
+		table.insert(lines, "Synthesize the crew results above, highlight any remaining gaps or decisions, and update digest/Needs You via captain_update_digest if needed.")
+	end
+	local synth_prompt = table.concat(lines, "\n\n")
+
+	local harness = non_empty(a.harness) or non_empty(old_cap.harness)
+	local model = non_empty(a.model) or non_empty(old_cap.model)
+	local effort = non_empty(a.effort) or non_empty(old_cap.effort)
+
+	local res = safe_new_chat({
+		prompt = synth_prompt,
+		device = non_empty(old_cap.device),
+		project = non_empty(old_cap.project),
+		fallback_project = non_empty(old_cap.fallback_project),
+		harness = harness,
+		model = model,
+		effort = effort,
+		cwd = non_empty(old_cap.cwd),
+	})
+	local new_chat_id = if type(res) == "table" then non_empty(res.chat) else nil
+	if not new_chat_id then
+		error("Zeron did not return a new chat id", 0)
+	end
+	if not harness or not model then
+		local p, m = read_chat_meta(new_chat_id)
+		harness = harness or p
+		model = model or m
+	end
+
+	local now = os.time()
+	old_cap.chat_id = new_chat_id
+	old_cap.virtual = false
+	old_cap.status = "running"
+	old_cap.harness = harness
+	old_cap.model = model
+	old_cap.effort = effort
+	old_cap.updated_at = now
+	old_cap.last_activity_at = now
+
+	state.captains[new_chat_id] = old_cap
+	state.captains[captain_id] = nil
+
+	for _, w in state.workers do
+		if w.captain_id == captain_id then
+			w.captain_id = new_chat_id
+		end
+	end
+	for _, ev in state.events do
+		if ev.captain_id == captain_id then
+			ev.captain_id = new_chat_id
+		end
+		if ev.chat_id == captain_id then
+			ev.chat_id = new_chat_id
+		end
+	end
+	if pending_reports[captain_id] ~= nil then
+		pending_reports[new_chat_id] = pending_reports[captain_id]
+		pending_reports[captain_id] = nil
+	end
+	pending_flush_gen[captain_id] = (pending_flush_gen[captain_id] or 0) + 1
+	pending_flush_mode[captain_id] = nil
+
+	push_event("captain_materialized", `Materialized "{old_cap.name}" -> {new_chat_id}`, new_chat_id, new_chat_id)
+	save_and_emit()
+	return { ok = true, chat_id = new_chat_id, captain = old_cap }
+end)
+
+zeron.serve("retry_worker", function(args: any)
+	local a = if type(args) == "table" then args else {}
+	local worker_chat = non_empty(a.worker_chat)
+	if not worker_chat then
+		error("worker_chat is required", 0)
+	end
+	local w = state.workers[worker_chat]
+	if not w then
+		error("Worker not found", 0)
+	end
+	if a.fresh == true then
+		local new_w = spawn_worker_internal({
+			captain_id = w.captain_id,
+			role = w.role,
+			task = w.task,
+			prompt = non_empty(a.prompt) or non_empty(w.last_prompt) or w.task,
+			harness = non_empty(a.harness) or w.harness,
+			model = non_empty(a.model) or w.model,
+			effort = non_empty(a.effort) or w.effort,
+			workflow_id = w.workflow_id,
+			auto_report = w.auto_report,
+		})
+		return { ok = true, fresh = true, worker = new_w }
+	end
+
+	local retry_prompt = non_empty(a.prompt) or non_empty(w.last_prompt) or w.task
+	zeron.send_message({
+		chat = worker_chat,
+		text = retry_prompt,
+		mode = "queue",
+	}):await()
+
+	local now = os.time()
+	last_error_at[worker_chat] = nil
+	w.last_error = nil
+	w.pending_input = nil
+	w.status = "running"
+	w.updated_at = now
+	local parent = state.captains[w.captain_id]
+	if parent then
+		parent.last_activity_at = now
+	end
+	push_event("worker_retried", `Retried {w.role}: {w.task}`, w.captain_id, worker_chat)
+	save_and_emit()
+	return { ok = true, worker = w }
+end)
+
+zeron.serve("stop_worker", function(args: any)
+	local worker_chat = non_empty(args and args.worker_chat)
+	if not worker_chat then
+		error("worker_chat is required", 0)
+	end
+	local w = state.workers[worker_chat]
+	if not w then
+		error("Worker not found", 0)
+	end
+	local stop_text = "STOP immediately. Halt current work and report your current state in 2 sentences."
+	local used_mode = "steer"
+	local ok, err = pcall(function()
+		zeron.send_message({
+			chat = worker_chat,
+			text = stop_text,
+			mode = "steer",
+		}):await()
+	end)
+	if not ok then
+		used_mode = "queue"
+		ok, err = pcall(function()
+			zeron.send_message({
+				chat = worker_chat,
+				text = stop_text,
+				mode = "queue",
+			}):await()
+		end)
+		if not ok then
+			error(tostring(err), 0)
+		end
+	end
+	w.updated_at = os.time()
+	push_event("worker_stopped", `Sent stop signal ({used_mode}) to {w.role}: {w.task}`, w.captain_id, worker_chat)
+	save_and_emit()
+	return { ok = true, mode = used_mode, worker = w }
 end)
 
 -- ── Harness-Agnostic Agent Tools (`zeron.tool`) ─────────────────────────────
@@ -1570,7 +2147,7 @@ end
 zeron.tool {
 	name = "captain_status",
 	run = function(args: any, call: any)
-		local include_replies = not (type(args) == "table" and args.include_replies == false)
+		local include_replies = type(args) == "table" and args.include_replies == true
 		local target = non_empty(args and args.captain_id)
 		if not target and call and non_empty(call.chat) then
 			if state.captains[call.chat] then
@@ -1640,11 +2217,62 @@ zeron.tool {
 zeron.tool {
 	name = "captain_spawn_worker",
 	run = function(args: any, call: any)
+		if call and non_empty(call.chat) and state.workers[call.chat] ~= nil and not (type(args) == "table" and args.allow_subspawn == true) then
+			error("Workers cannot spawn nested workers; escalate to your Captain instead.", 0)
+		end
 		local captain_id = resolve_captain_for_tool(args, call)
 		if not captain_id then
 			error("captain_id is required", 0)
 		end
-		local copy = table.clone(args or {})
+		local a = if type(args) == "table" then args else {}
+		if type(a.workers) == "table" and #a.workers > 0 then
+			if #a.workers > 8 then
+				error("workers batch cannot exceed 8 items", 0)
+			end
+			local spawned: { any } = {}
+			local errors: { string } = {}
+			for i, spec in a.workers do
+				if type(spec) ~= "table" or trim(spec.prompt) == "" then
+					table.insert(errors, `worker[{i}]: prompt is required`)
+				else
+					local copy = table.clone(spec)
+					copy.captain_id = captain_id
+					copy.auto_report = if copy.auto_report ~= nil then copy.auto_report else a.auto_report
+					copy.project = copy.project or a.project
+					copy.device = copy.device or a.device
+					copy.cwd = copy.cwd or a.cwd
+					local ok, w_or_err = pcall(spawn_worker_internal, copy)
+					if ok then
+						local worker = w_or_err
+						table.insert(spawned, {
+							worker_chat = worker.chat_id,
+							role = worker.role,
+							task = worker.task,
+							harness = worker.harness,
+							model = worker.model,
+							status = worker.status,
+						})
+					else
+						table.insert(errors, `worker[{i}]: {tostring(w_or_err)}`)
+					end
+				end
+			end
+			if #spawned == 0 then
+				error(table.concat(errors, "; "), 0)
+			end
+			return {
+				ok = true,
+				captain_id = captain_id,
+				count = #spawned,
+				workers = spawned,
+				errors = if #errors > 0 then errors else nil,
+			}
+		end
+
+		if trim(a.prompt) == "" then
+			error("Either prompt or a non-empty workers array is required", 0)
+		end
+		local copy = table.clone(a)
 		copy.captain_id = captain_id
 		local worker = spawn_worker_internal(copy)
 		return {
@@ -1691,7 +2319,7 @@ zeron.tool {
 		if captain_id == worker_chat then
 			error("Cannot attach a Captain to itself", 0)
 		end
-		ensure_captain(captain_id, nil)
+		local cap = ensure_captain(captain_id, nil)
 		local p, m = read_chat_meta(worker_chat)
 		local now = os.time()
 		local worker = {
@@ -1711,7 +2339,10 @@ zeron.tool {
 			workflow_id = nil,
 			next_stage = nil,
 		}
+		state.captains[worker_chat] = nil
 		state.workers[worker_chat] = worker
+		cap.updated_at = now
+		cap.last_activity_at = now
 		push_event("worker_attached", `Attached {worker.role} via tool`, captain_id, worker_chat)
 		save_and_emit()
 		return { ok = true, worker = worker }

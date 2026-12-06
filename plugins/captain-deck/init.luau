@@ -72,7 +72,7 @@ end
 
 local DEFAULT_COMPOSER_W = 720
 local DEFAULT_COMPOSER_H = 78
-local DECK_CARD_H = 440
+local DECK_CARD_H = 480
 local DOCK_GAP = 10
 
 local left_edge = ui.ref()
@@ -247,50 +247,117 @@ zeron.place {
 			return ""
 		end
 
-		local function is_dock_active(): boolean
-			if not is_chat_route() then
-				return false
-			end
-			if client.deck_open:peek() == true then
-				return true
-			end
-			local sid = active_sid()
-			if sid == "" then
-				return false
-			end
-			return client.captain_of(sid) ~= nil or client.worker_of(sid) ~= nil
+		-- Keyboard-only `/captain` + 1-liner subcommands (`/captain review|swarm|compare|new|fleet `) trigger.
+		local SUBCOMMAND_PRESETS: { [string]: { tab: string, preset: string? } } = {
+			review = { tab = "launch", preset = "build_review" },
+			swarm = { tab = "launch", preset = "fanout" },
+			compare = { tab = "launch", preset = "compare" },
+			new = { tab = "launch", preset = "captain" },
+			fleet = { tab = "fleet" },
+		}
+		local function trim_str(s: string): string
+			return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
 		end
 
-		-- Keyboard-only `/captain` + Space/Enter trigger without needing mouse click.
 		local last_triggered_draft = ""
+		local draft_seq = 0
 		ui.effect(function()
 			local ok_d, d = pcall(zeron.draft)
 			local txt = if ok_d and type(d) == "table" and type(d.text) == "string" then d.text else ""
+			draft_seq += 1
+			local seq_id = draft_seq
 			if txt == "" then
 				last_triggered_draft = ""
 				return
 			end
+
 			local matched = false
 			local cleaned = ""
+			local intent_opts: { tab: string?, preset: string?, task: string? }? = nil
+			local wait_for_subcommand = false
 			local cmds = { "captain", "captain%-deck", "deck" }
+
 			for _, cmd in cmds do
+				local sub_only = string.match(txt, `^%s*/{cmd}%s+([%w_%-]+)%s+$`)
+				if sub_only ~= nil then
+					local spec = SUBCOMMAND_PRESETS[string.lower(sub_only)]
+					if spec ~= nil then
+						matched = true
+						cleaned = ""
+						intent_opts = if spec.tab == "fleet"
+							then { tab = "fleet" }
+							else { tab = spec.tab, preset = spec.preset }
+						break
+					end
+				end
+
+				local pre_sub, sub_with_pre = string.match(txt, `^(.-)%s+/{cmd}%s+([%w_%-]+)%s+$`)
+				if pre_sub ~= nil and sub_with_pre ~= nil then
+					local spec = SUBCOMMAND_PRESETS[string.lower(sub_with_pre)]
+					if spec ~= nil then
+						local clean_pre = trim_str(pre_sub)
+						matched = true
+						if spec.tab == "fleet" then
+							cleaned = clean_pre
+							intent_opts = { tab = "fleet" }
+						else
+							cleaned = ""
+							intent_opts = {
+								tab = spec.tab,
+								preset = spec.preset,
+								task = if clean_pre ~= "" then clean_pre else nil,
+							}
+						end
+						break
+					end
+				end
+
 				if string.match(txt, `^%s*/{cmd}%s+$`) then
 					matched = true
 					cleaned = ""
+					intent_opts = nil
+					wait_for_subcommand = cmd == "captain" and string.sub(txt, -1) ~= "\n" and string.sub(txt, -1) ~= "\r"
 					break
 				end
+
 				local prefix = string.match(txt, `^(.-)%s+/{cmd}%s+$`)
 				if prefix ~= nil then
+					local clean_pre = trim_str(prefix)
 					matched = true
-					cleaned = prefix
+					cleaned = ""
+					intent_opts = if clean_pre ~= "" then { tab = "launch", task = clean_pre } else nil
+					wait_for_subcommand = cmd == "captain" and string.sub(txt, -1) ~= "\n" and string.sub(txt, -1) ~= "\r"
 					break
 				end
 			end
+
 			if matched then
 				if txt ~= last_triggered_draft then
-					last_triggered_draft = txt
-					pcall(zeron.compose, cleaned, { replace = true })
-					client.open_deck()
+					local function fire()
+						last_triggered_draft = txt
+						pcall(zeron.compose, cleaned, { replace = true })
+						if intent_opts ~= nil then
+							client.open_deck_with(intent_opts)
+						else
+							client.open_deck()
+						end
+					end
+					if wait_for_subcommand then
+						ui.after(420, function()
+							if draft_seq ~= seq_id then
+								return
+							end
+							local ok_cur, cur_d = pcall(zeron.draft)
+							local cur_txt = if ok_cur and type(cur_d) == "table" and type(cur_d.text) == "string"
+								then cur_d.text
+								else ""
+							if cur_txt == txt then
+								fire()
+							end
+						end)
+					else
+						fire()
+					end
 				end
 			else
 				last_triggered_draft = ""
@@ -313,14 +380,17 @@ zeron.place {
 			ui.after(48, measure_composer)
 		end)
 
-		-- Catch sidebar drag, panel open/close, and multiline composer growth only while visible.
+		-- Light 1s safety re-measure ONLY while the floating Deck is open and visible.
 		ui.on_mount(function()
 			ui.after(0, measure_composer)
 			ui.after(64, measure_composer)
-			ui.every(200, function()
+			ui.every(1000, function()
+				if client.deck_open:peek() ~= true then
+					return
+				end
 				local ok_win, win_state = pcall(zeron.window, true)
 				local win_shown = if ok_win and type(win_state) == "table" then win_state.shown ~= false else true
-				if win_shown and is_dock_active() then
+				if win_shown then
 					measure_composer()
 				end
 			end)
@@ -332,8 +402,7 @@ zeron.place {
 
 		local function deck_card_h(): number
 			local top_y = measured_top_y:get()
-			local max_avail = math.floor(top_y - 64)
-			return math.clamp(max_avail, 240, DECK_CARD_H)
+			return math.clamp(math.floor(top_y - 56), 240, DECK_CARD_H)
 		end
 
 		local strip_ref = ui.ref()

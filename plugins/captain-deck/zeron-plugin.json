@@ -31,6 +31,22 @@
     },
     {
       "default": true,
+      "description": "Coalesce simultaneous worker completions into a single Captain report instead of waking the Captain once per worker.",
+      "id": "batch_auto_report",
+      "kind": "switch",
+      "label": "Batch auto-reports",
+      "section": "Orchestration"
+    },
+    {
+      "default": true,
+      "description": "Append a concise <=120-word structured output format rule to worker prompts to save tokens.",
+      "id": "compact_prompts",
+      "kind": "switch",
+      "label": "Compact worker outputs",
+      "section": "Orchestration"
+    },
+    {
+      "default": true,
       "description": "Post a Zeron notification when a worker awaits input, hits an error, or a Captain flags an item for you.",
       "id": "notify_on_attention",
       "kind": "switch",
@@ -97,30 +113,33 @@
   "signature": {
     "files": {
       "README.md": "1af0d590b66ab209c8e844d934d7dd1533a1e38276bd3ba3456aad492cba3c73",
-      "badges.luau": "3c894369ea4257ea60ff36b10c0343777586a06004c5a94de78c180a104d5ad8",
-      "client.luau": "bb135f9b469dc3ece74cc77946058c490193166b86e731dbf5cdf90240fb6f3d",
-      "deck.luau": "3cbe55dd0a45b8212892c50ea7fee3e3e123110447e87581d6e7e1e16c608e0a",
+      "badges.luau": "f247565a7a634a9d2b265f1596aa93c6ed1bf1d92f5263069745dc755057af5a",
+      "client.luau": "cc13e0ebdaaf189e4d4f33f080027035ff5aec6ac3565c69f8e9eb7cba45d5e9",
+      "deck.luau": "cb9fc70014d8825024109018797882f0d1f49349097e48902f957979c7c6c135",
+      "deck_launch.luau": "de05b23e27ae6a8b750ae10f76224c7b654ce4fc02fab1e17203254114071a48",
+      "deck_panels.luau": "8c8e668c83968cdcc464f0c1ecc0174ffced32e431fb9c53a0b31b2025cf5081",
+      "deck_shared.luau": "34e0d8b3c8eac801b5fa2e0e483fe355c4b58a754d72ca7845a09231bb4a75e4",
       "icon.svg": "8c2ee2ea04824d1b67b5ec8124fd007d0aa0aa25cf592f13e574ae1abf2bc735",
-      "init.luau": "2b5b292a69a5edfa0757b1d7f5ffee8794aa6b6333a319ec2c3d6e97702b15d0",
-      "inspector.luau": "44f85a5157930f50a13f2acc6ca8b7cdac6365d84200f1af93c29c38040c89d3",
-      "locales/en.json": "c9f0805f335fc56b335878c192445df8070c3ada9b6943604c991262eca98331",
-      "service.luau": "a64ad325afa0f1104d01ea680a823fcc2c53996b63424608ed479c33e86bed36",
+      "init.luau": "7124fa1ce6a97dd95bcd476fcdf34be8f43adf57efff84284f6b7b7116481065",
+      "inspector.luau": "c8433c092f95224e05d0497677f2216af9f2521d697462cac39b9b291a238a79",
+      "locales/en.json": "a2b5982af37b6314a0150733990f3201ce045c9e914d76915c21e44ce3f9c865",
+      "service.luau": "bfc8e83162eefd19b87ac992f5841a7dee8ed64c7b2b6566e40b89ae537a8392",
       "zeron.luau": "178b79b55566c9643b26181539b8e1348482179a169da98ba384cd66f3f8a483"
     },
     "key": "qe0KcCOqgglmdlcmQdH38lS8wk-P2wEL0lS_5m7L9II",
-    "sig": "7xaBu_kRQJ2sd0qenrMftTfKsJa2nY1zBsSNNNHK1Oeee1jjn109H6u9rEgSoh-JYSIVPsU0S39ajTrwZ3djBQ"
+    "sig": "HCq2bReO9UJea-jdq_BsSSdDbm3lZ32cMkPuITWvlkuv3QC9M-T95ZyN1CndKhTNZ2WZ2Z4OCOBJn5oSQbhMAg"
   },
   "tools": [
     {
-      "description": "Inspect Captain Deck orchestration state: Captains, their crew workers, live statuses, latest worker replies, shared rules, digest, and unresolved Needs You items. Pass captain_id to narrow to one Captain, or omit to inspect the calling chat's Captain or all Captains.",
+      "description": "Inspect Captains, crew statuses, digest, and Needs You items.",
       "input": {
         "properties": {
           "captain_id": {
-            "description": "Optional Captain chat id. If omitted and the calling chat is a Captain or worker, defaults to that Captain; otherwise returns all Captains.",
+            "description": "Captain chat id (defaults to caller's Captain or all).",
             "type": "string"
           },
           "include_replies": {
-            "description": "Include latest reply excerpts for each worker (default true).",
+            "description": "Include worker last_reply excerpts (default false).",
             "type": "boolean"
           }
         },
@@ -129,27 +148,27 @@
       "name": "captain_status"
     },
     {
-      "description": "Promote a Zeron chat (default: the calling chat) into a Captain orchestrator that can spawn and coordinate worker chats across any harness.",
+      "description": "Promote a chat (default: caller) to a Captain orchestrator.",
       "input": {
         "properties": {
           "auto_report": {
-            "description": "Automatically send worker completion summaries back to this Captain chat (default true).",
+            "description": "Auto-report worker completions to Captain (default true).",
             "type": "boolean"
           },
           "chat_id": {
-            "description": "Chat id to promote. Defaults to the calling chat.",
+            "description": "Chat id to promote (default: caller).",
             "type": "string"
           },
           "mission": {
-            "description": "Goal or mission statement for this Captain.",
+            "description": "Captain goal/mission.",
             "type": "string"
           },
           "name": {
-            "description": "Short display name for the Captain.",
+            "description": "Short Captain display name.",
             "type": "string"
           },
           "rules": {
-            "description": "Shared rules automatically prepended to every worker spawned under this Captain.",
+            "description": "Shared rules prepended to workers.",
             "type": "string"
           }
         },
@@ -158,31 +177,31 @@
       "name": "captain_promote"
     },
     {
-      "description": "Spawn a new worker chat on ANY Zeron harness/model/project/device and attach it under a Captain. Works identically across Pi, Claude Code, Codex, OpenCode, Antigravity, Hermes, Cursor, and any ACP agent.",
+      "description": "Spawn one worker or a batch of workers (via workers[]) on any harness.",
       "input": {
         "properties": {
           "auto_report": {
-            "description": "Whether to auto-report completion back to the Captain (defaults to Captain's setting).",
+            "description": "Auto-report completion (inherits Captain).",
             "type": "boolean"
           },
           "captain_id": {
-            "description": "Parent Captain chat id. Defaults to the calling chat (promoting it automatically if needed).",
+            "description": "Captain chat id (default: caller).",
             "type": "string"
           },
           "cwd": {
-            "description": "Optional working directory path.",
+            "description": "Working directory path.",
             "type": "string"
           },
           "device": {
-            "description": "Optional target device id.",
+            "description": "Target device id.",
             "type": "string"
           },
           "effort": {
-            "description": "Optional reasoning effort level for the target model.",
+            "description": "Model reasoning effort.",
             "type": "string"
           },
           "handoff": {
-            "description": "Optional next-stage worker automatically spawned when this worker completes cleanly.",
+            "description": "Auto-spawned next stage on completion.",
             "properties": {
               "effort": {
                 "type": "string"
@@ -194,7 +213,7 @@
                 "type": "string"
               },
               "prompt_template": {
-                "description": "Prompt for the next-stage worker. Use {{REPORT}} to inject the previous worker's final reply.",
+                "description": "Next prompt; supports {{REPORT}}.",
                 "type": "string"
               },
               "role": {
@@ -207,47 +226,108 @@
             "type": "object"
           },
           "harness": {
-            "description": "Optional target harness id (e.g. claude-code, codex, opencode, antigravity, pi, hermes, cursor, or any ACP harness id). Omit to use Zeron's default.",
+            "description": "Target harness id (omitted = default).",
             "type": "string"
           },
           "model": {
-            "description": "Optional model id for the target harness.",
+            "description": "Target model id.",
             "type": "string"
           },
           "project": {
-            "description": "Optional Zeron project id.",
+            "description": "Target Zeron project id.",
             "type": "string"
           },
           "prompt": {
-            "description": "Full first prompt sent to the worker chat.",
+            "description": "Initial prompt for single worker.",
             "type": "string"
           },
           "role": {
-            "description": "Worker role label, e.g. builder, reviewer, researcher, tester, planner.",
+            "description": "Role label (builder, reviewer, etc.).",
             "type": "string"
           },
           "task": {
-            "description": "Short human-visible task summary shown in the Crew tree.",
+            "description": "Short task summary.",
             "type": "string"
+          },
+          "workers": {
+            "description": "Batch spawn up to 8 workers in one call.",
+            "items": {
+              "properties": {
+                "cwd": {
+                  "type": "string"
+                },
+                "device": {
+                  "type": "string"
+                },
+                "effort": {
+                  "type": "string"
+                },
+                "handoff": {
+                  "properties": {
+                    "effort": {
+                      "type": "string"
+                    },
+                    "harness": {
+                      "type": "string"
+                    },
+                    "model": {
+                      "type": "string"
+                    },
+                    "prompt_template": {
+                      "type": "string"
+                    },
+                    "role": {
+                      "type": "string"
+                    },
+                    "task": {
+                      "type": "string"
+                    }
+                  },
+                  "type": "object"
+                },
+                "harness": {
+                  "type": "string"
+                },
+                "model": {
+                  "type": "string"
+                },
+                "project": {
+                  "type": "string"
+                },
+                "prompt": {
+                  "type": "string"
+                },
+                "role": {
+                  "type": "string"
+                },
+                "task": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "prompt"
+              ],
+              "type": "object"
+            },
+            "maxItems": 8,
+            "type": "array"
           }
         },
-        "required": [
-          "prompt"
-        ],
+        "required": [],
         "type": "object"
       },
       "name": "captain_spawn_worker"
     },
     {
-      "description": "Send a follow-up or mid-turn steer message to any worker or Captain chat regardless of harness.",
+      "description": "Send a queue or steer message to any worker or Captain chat.",
       "input": {
         "properties": {
           "chat_id": {
-            "description": "Target worker or Captain chat id.",
+            "description": "Target chat id.",
             "type": "string"
           },
           "mode": {
-            "description": "Delivery mode when the chat is busy: queue (default) or steer.",
+            "description": "Delivery mode: queue (default) or steer.",
             "enum": [
               "queue",
               "steer"
@@ -255,7 +335,7 @@
             "type": "string"
           },
           "text": {
-            "description": "Message to send.",
+            "description": "Message text.",
             "type": "string"
           }
         },
@@ -268,15 +348,15 @@
       "name": "captain_message_worker"
     },
     {
-      "description": "Attach an existing Zeron chat as a worker under a Captain so its turns, status, and reports are tracked in the Crew tree.",
+      "description": "Attach an existing chat as a worker under a Captain.",
       "input": {
         "properties": {
           "captain_id": {
-            "description": "Parent Captain chat id. Defaults to the calling chat.",
+            "description": "Parent Captain chat id (default: caller).",
             "type": "string"
           },
           "role": {
-            "description": "Role label (e.g. builder, reviewer, researcher).",
+            "description": "Role label.",
             "type": "string"
           },
           "task": {
@@ -284,7 +364,7 @@
             "type": "string"
           },
           "worker_chat": {
-            "description": "Existing chat id to attach as a worker.",
+            "description": "Chat id to attach.",
             "type": "string"
           }
         },
@@ -296,19 +376,19 @@
       "name": "captain_attach_worker"
     },
     {
-      "description": "Update a Captain's persistent mission, shared rules, live digest, or escalate/resolve a Needs You item for the human.",
+      "description": "Update Captain mission, rules, digest, or Needs You items.",
       "input": {
         "properties": {
           "captain_id": {
-            "description": "Captain chat id. Defaults to the calling chat or its parent Captain.",
+            "description": "Captain chat id (default: caller or parent).",
             "type": "string"
           },
           "digest": {
-            "description": "Updated live digest summary.",
+            "description": "Updated digest summary.",
             "type": "string"
           },
           "flag_needs_you": {
-            "description": "Escalate a decision or blocker to the human (appears in Needs You and sends a notification).",
+            "description": "Escalate blocker to human.",
             "properties": {
               "detail": {
                 "type": "string"
@@ -323,15 +403,15 @@
             "type": "object"
           },
           "mission": {
-            "description": "Updated mission statement.",
+            "description": "Updated mission.",
             "type": "string"
           },
           "resolve_item_id": {
-            "description": "Mark an existing Needs You item id as resolved.",
+            "description": "Needs You item id to resolve.",
             "type": "string"
           },
           "rules": {
-            "description": "Updated shared rules for future workers.",
+            "description": "Updated shared rules.",
             "type": "string"
           }
         },
@@ -340,5 +420,5 @@
       "name": "captain_update_digest"
     }
   ],
-  "version": "1.2.2"
+  "version": "1.3.0"
 }

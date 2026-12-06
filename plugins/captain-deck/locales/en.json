@@ -18,6 +18,16 @@
       "collapsed_hint": "Launch Build → Review, Parallel Swarm, Compare, or a new Captain",
       "search_models": "Search models…",
       "model_default": "Harness default",
+      "label_effort": "Effort",
+      "effort_auto": "Auto",
+      "presets_label": "Presets",
+      "presets_save": "+ Save",
+      "presets_empty": "Save favorite mode & model combos",
+      "presets_remove": "Remove preset",
+      "presets_saved_toast": "Quick preset saved",
+      "presets_max_toast": "Maximum 4 quick presets saved",
+      "presets_applied_toast": "Applied preset: {name}",
+      "shortcut_hint": "Ctrl+Enter launch · Esc close",
       "mode_build_review": "Build → Review",
       "mode_fanout": "Parallel Swarm",
       "mode_compare": "Compare 2 Agents",
@@ -30,6 +40,10 @@
       "placeholder_fanout": "Overall mission goal for the parallel swarm…",
       "placeholder_compare": "Enter the prompt or problem to run on both agents side-by-side…",
       "placeholder_captain": "Describe this Captain's ongoing mission or coordination instructions…",
+      "quick_placeholder_build_review": "Build → Review: 1 agent builds, 2nd reviews read-only. Describe what to build or fix…",
+      "quick_placeholder_fanout": "Parallel Swarm: split subtasks below (1 line = 1 worker) under one Captain. Overall goal…",
+      "quick_placeholder_compare": "Compare 2 Agents: run the same prompt side-by-side on 2 harnesses or models…",
+      "quick_placeholder_captain": "New Captain: launch a standalone coordinator with its own mission & shared rules…",
       "subtasks_label": "Parallel Subtasks (1 line = 1 worker, up to 8)",
       "subtasks_placeholder": "1. Audit backend API routes\n2. Refactor UI state hooks\n3. Write integration tests",
       "options_show": "+ Options",
@@ -115,7 +129,12 @@
       "rules_label": "Shared Rules",
       "digest_label": "Live Digest",
       "crew_tree_label": "Crew Tree",
-      "clear_all": "Clear All"
+      "clear_all": "Clear All",
+      "virtual_badge": "0-tok Virtual",
+      "synthesize": "Synthesize",
+      "synthesize_tooltip": "Create a real Captain chat session from this virtual mission",
+      "stop_worker": "Stop worker",
+      "retry_worker": "Retry worker"
     },
     "workflows": {
       "heading": "Cross-Harness Workflows",
@@ -195,6 +214,7 @@
     "steer_desc": "Send live guidance to steer a running turn or queue a follow-up message.",
     "queue": "Queue",
     "steer_now": "Steer Now",
+    "steer_shortcut_hint": "Ctrl+Enter steer · Esc back",
     "delete_title": "Remove Captain",
     "delete_desc": "Demote this Captain from Captain Deck. All Zeron chat sessions remain intact.",
     "delete_confirm": "Remove Captain",
@@ -221,6 +241,9 @@
     "enter_path": "Enter or paste a file path first",
     "approved": "Approved",
     "denied": "Denied",
-    "opened_to_respond": "Opened chat to respond"
+    "opened_to_respond": "Opened chat to respond",
+    "captain_synthesized": "Captain chat created",
+    "worker_stopped": "Worker stopped",
+    "worker_retried": "Worker retried"
   }
 }

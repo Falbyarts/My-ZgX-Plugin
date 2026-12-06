@@ -1,230 +1,19 @@
 --!strict
--- Captain Deck: compact, solid-opaque docked multi-agent orchestration card (v1.2.0 Round 3).
+-- Captain Deck: compact, solid-opaque docked multi-agent orchestration card.
 --
--- Designed to dock cleanly above `#chat-composer` (~680-820px x 440px) with 100%
--- solid opaque Zeron surface tokens:
---   * Outer card / header / tab bar / scroll : `$popover.bg`
---   * Nested cards / rows / sub-panels       : `$zeron.menu.solid`
---   * Recessed wells / inputs / drop zones   : `$zeron.window`
---   * Dividers                               : 1px `$border.subtle`
---
--- Layout:
--- 1. Minimalist single-row header: icon + title + compact counts + optional amber
---    Needs You pill on left; quiet Refresh + Draft pill + Close on right.
--- 2. Clean 4-tab bar: Fleet | Launch | Chats | Activity (+ 1-click "+ New" shortcut).
--- 3. Breathable scrollable body (`overscroll = "contain"`), with inline solid
---    sub-panels for Spawn Worker, Attach Chat, Edit Captain, Steer Worker,
---    Delete Captain, and Clear All confirmation (zero nested modal sheets).
+-- Modularized across:
+--   * `deck_shared.luau` : formatting, UI primitives, attachments, model/effort pickers, attention adapters
+--   * `deck_launch.luau` : ultra-fast Launch tab (4 modes, quick presets, effort pickers, keyboard hint)
+--   * `deck_panels.luau` : inline sub-panels (`edit`, `spawn`, `attach`, `steer`, `delete`, `clear_all`)
+--   * `deck.luau`        : root card header, 4-tab bar, Fleet/Chats/Activity tabs, sticky prefs & intent flow
 
 local Badge = require("@ds/badge")
 local Button = require("@ds/button")
-local Dropdown = require("@ds/dropdown")
 local EmptyState = require("@ds/empty_state")
 local Icon = require("@ds/icon")
 local IconButton = require("@ds/icon_button").IconButton
 local SearchField = require("@ds/search_field")
-local Segmented = require("@ds/segmented")
-local Select = require("@ds/select")
 local Status = require("@ds/status")
-local Switch = require("@ds/switch")
-local Text = require("@ds/text")
-local TextArea = require("@ds/text_area")
-local TextField = require("@ds/text_field")
-
-local ROLES = {
-	{ value = "builder", label = "Builder" },
-	{ value = "reviewer", label = "Reviewer" },
-	{ value = "researcher", label = "Researcher" },
-	{ value = "tester", label = "Tester / QA" },
-	{ value = "planner", label = "Planner" },
-	{ value = "worker", label = "General Worker" },
-}
-
-type AttachmentItem = {
-	path: string,
-	name: string,
-	is_image: boolean,
-}
-
-local MAX_ATTACHMENTS = 8
-
-local function trim(s: any): string
-	if type(s) ~= "string" then
-		return ""
-	end
-	return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
-end
-
-local function strip_path_quotes(raw: any): string
-	local s = trim(raw)
-	if #s >= 2 then
-		local first = string.sub(s, 1, 1)
-		local last = string.sub(s, -1, -1)
-		if (first == '"' and last == '"') or (first == "'" and last == "'") then
-			s = trim(string.sub(s, 2, -2))
-		end
-	end
-	return s
-end
-
-local function basename_of(path: string): string
-	local base = string.match(path, "([^/\\]+)$")
-	return if base and base ~= "" then base else path
-end
-
-local function is_image_path(path: string): boolean
-	local low = string.lower(trim(path))
-	return string.match(low, "%.png$") ~= nil
-		or string.match(low, "%.jpg$") ~= nil
-		or string.match(low, "%.jpeg$") ~= nil
-		or string.match(low, "%.webp$") ~= nil
-		or string.match(low, "%.gif$") ~= nil
-		or string.match(low, "%.bmp$") ~= nil
-		or string.match(low, "%.svg$") ~= nil
-end
-
-local function normalize_attachment_entries(raw: any): { { path: string, name: string? } }
-	local out: { { path: string, name: string? } } = {}
-	if type(raw) == "string" then
-		local p = strip_path_quotes(raw)
-		if p ~= "" then
-			table.insert(out, { path = p, name = nil })
-		end
-	elseif type(raw) == "table" then
-		if type(raw.path) == "string" then
-			local p = strip_path_quotes(raw.path)
-			if p ~= "" then
-				table.insert(out, { path = p, name = if type(raw.name) == "string" then trim(raw.name) else nil })
-			end
-		elseif type(raw.files) == "table" then
-			for _, item in raw.files do
-				for _, sub in normalize_attachment_entries(item) do
-					table.insert(out, sub)
-				end
-			end
-		else
-			for _, item in raw do
-				if type(item) == "string" then
-					local p = strip_path_quotes(item)
-					if p ~= "" then
-						table.insert(out, { path = p, name = nil })
-					end
-				elseif type(item) == "table" and type(item.path) == "string" then
-					local p = strip_path_quotes(item.path)
-					if p ~= "" then
-						table.insert(out, { path = p, name = if type(item.name) == "string" then trim(item.name) else nil })
-					end
-				end
-			end
-		end
-	end
-	return out
-end
-
-local function format_age(ts: number?): string
-	if not ts or ts <= 0 then
-		return ""
-	end
-	local diff = math.max(0, os.time() - ts)
-	if diff < 60 then
-		return "just now"
-	elseif diff < 3600 then
-		return `{math.floor(diff / 60)}m ago`
-	elseif diff < 86400 then
-		return `{math.floor(diff / 3600)}h ago`
-	end
-	return `{math.floor(diff / 86400)}d ago`
-end
-
-local function utf8_truncate(s: string, max_bytes: number): (string, boolean)
-	if #s <= max_bytes then
-		return s, false
-	end
-	local cut = max_bytes
-	while cut > 1 do
-		local b = string.byte(s, cut)
-		if b and b >= 128 and b < 192 then
-			cut -= 1
-		else
-			break
-		end
-	end
-	if cut > 1 then
-		local b = string.byte(s, cut)
-		if b and b >= 192 then
-			cut -= 1
-		end
-	end
-	return trim(string.sub(s, 1, cut)) .. "…", true
-end
-
-local function collapse_preview(text: string?, max_chars: number): (string, boolean)
-	local raw = trim(text)
-	if raw == "" then
-		return "", false
-	end
-	local single_line = (string.gsub(raw, "%s+", " "))
-	local had_newlines = string.find(raw, "\n", 1, true) ~= nil
-	local out, truncated = utf8_truncate(single_line, max_chars)
-	return out, truncated or had_newlines
-end
-
-local function compact_status_label(status: string?): string
-	if status == "running" then
-		return "running"
-	elseif status == "awaiting_input" then
-		return "needs input"
-	elseif status == "completed" then
-		return "completed"
-	elseif status == "errored" then
-		return "errored"
-	elseif status == "limited" then
-		return "limited"
-	end
-	return "idle"
-end
-
-local function divider(): Node
-	return ui.div {
-		h = 1,
-		w_full = true,
-		shrink = 0,
-		bg = "$border.subtle",
-		aria_hidden = true,
-	}
-end
-
-local function solid_textarea_box(child: Node, min_height: number?): Node
-	return ui.div {
-		w_full = true,
-		min_h = min_height,
-		rounded = "$radius.md",
-		bg = "$zeron.window",
-		child,
-	}
-end
-
-local function field_block(label: string, control_node: Node, hint: string?): Node
-	return ui.column {
-		w_full = true,
-		gap = "$space.1",
-		ui.text {
-			label,
-			text_size = "$font.size.xs",
-			weight = "$font.weight.medium",
-			color = "$text.secondary",
-		},
-		if hint and hint ~= ""
-			then ui.text {
-				hint,
-				text_size = "$font.size.xs",
-				color = "$text.tertiary",
-				wrap = true,
-			}
-			else nil,
-		control_node,
-	}
-end
 
 export type DeckProps = {
 	page: any?,
@@ -232,61 +21,58 @@ export type DeckProps = {
 	on_close: (() -> ())?,
 }
 
-return function(zeron: any, client: any): (props: DeckProps) -> Node
-	local function short_model_name(harness: string?, model: string?): string
-		if type(client.short_model) == "function" then
-			local ok, res = pcall(client.short_model, harness, model)
-			if ok and type(res) == "string" then
-				return res
-			end
-		end
-		local m = trim(model)
-		if m == "" then
-			return ""
-		end
-		local h = string.lower(trim(harness))
-		local lm = string.lower(m)
-		if h ~= "" then
-			local p1 = h .. "/"
-			if string.sub(lm, 1, #p1) == p1 then
-				return string.sub(m, #p1 + 1)
-			end
-			local p2 = h .. ":"
-			if string.sub(lm, 1, #p2) == p2 then
-				return string.sub(m, #p2 + 1)
-			end
-		end
-		local slash = string.find(m, "/", 1, true)
-		if slash and slash < #m then
-			local prefix = string.lower(string.sub(m, 1, slash - 1))
-			if
-				prefix == h
-				or prefix == "opencode"
-				or prefix == "openai"
-				or prefix == "anthropic"
-				or prefix == "google"
-				or prefix == "openrouter"
-			then
-				return string.sub(m, slash + 1)
-			end
-		end
-		return m
-	end
+type LaunchPrefs = {
+	preset: string?,
+	project: string?,
+	primary_harness: string?,
+	primary_model: string?,
+	primary_effort: string?,
+	secondary_harness: string?,
+	secondary_model: string?,
+	secondary_effort: string?,
+	auto_report: boolean?,
+}
 
-	local function format_harness_model(harness: string?, model: string?): string
-		local h = trim(harness)
-		local sm = short_model_name(h, model)
-		if h ~= "" and sm ~= "" then
-			if string.lower(h) == string.lower(sm) then
-				return h
+return function(zeron: any, client: any): (props: DeckProps) -> Node
+	local S = require("./deck_shared")(zeron, client)
+	local build_launch = require("./deck_launch")(zeron, client, S)
+	local build_subpanel = require("./deck_panels")(zeron, client, S)
+
+	local trim = S.trim
+	local format_age = S.format_age
+	local collapse_preview = S.collapse_preview
+	local compact_status_label = S.compact_status_label
+	local divider = S.divider
+
+	local launch_prefs_state = ui.state("captain_deck.launch_prefs.v1", nil :: LaunchPrefs?)
+	local launch_prefs_store = zeron.store("launch_prefs_v1", nil :: LaunchPrefs?)
+
+	local function resolve_active_project(): string
+		if type(client.default_target) == "function" then
+			local ok, t = pcall(client.default_target)
+			if ok and type(t) == "table" and type(t.fallback_project) == "string" and trim(t.fallback_project) ~= "" then
+				return trim(t.fallback_project)
 			end
-			return `{h} · {sm}`
-		elseif h ~= "" then
-			return h
-		elseif sm ~= "" then
-			return sm
+		end
+		local ok_ctx, sess = pcall(zeron.context, "session")
+		if ok_ctx and type(sess) == "table" and type(sess.project) == "string" and trim(sess.project) ~= "" then
+			return trim(sess.project)
 		end
 		return ""
+	end
+
+	local function prefs_signature(p: LaunchPrefs): string
+		return table.concat({
+			tostring(p.preset or "build_review"),
+			tostring(p.project or ""),
+			tostring(p.primary_harness or ""),
+			tostring(p.primary_model or ""),
+			tostring(p.primary_effort or ""),
+			tostring(p.secondary_harness or ""),
+			tostring(p.secondary_model or ""),
+			tostring(p.secondary_effort or ""),
+			if p.auto_report == false then "0" else "1",
+		}, "\0")
 	end
 
 	return ui.component(function(props: DeckProps): Node
@@ -304,32 +90,170 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 		-- Inline sub-panels: "none" | "spawn" | "attach" | "edit" | "steer" | "delete" | "clear_all"
 		local active_panel = ui.use_state("none")
 
-		-- Per-Captain collapsible state for Live Digest & Shared Rules (default collapsed)
+		-- Per-Captain collapsible state & async action tracking
 		local expanded_digests: { [string]: boolean } = {}
 		local expanded_rules: { [string]: boolean } = {}
+		local synthesizing_caps: { [string]: boolean } = {}
+		local worker_busy_map: { [string]: boolean } = {}
 		local expand_rev = ui.use_state(0)
 
-		-- Launch tab composer state
-		local wf_preset = ui.use_state("build_review")
+		-- Hydrate sticky launch defaults (shared ui.state + persistent zeron.store)
+		local shared_prefs = launch_prefs_state:peek()
+		local stored_prefs = launch_prefs_store:peek()
+		local raw_prefs: LaunchPrefs = if type(shared_prefs) == "table"
+			then shared_prefs
+			elseif type(stored_prefs) == "table" then stored_prefs
+			else {}
+
+		local initial_project = trim(raw_prefs.project)
+		if initial_project == "" then
+			initial_project = resolve_active_project()
+		end
+
+		-- Launch tab composer state (sticky fields)
+		local wf_preset = ui.use_state(if type(raw_prefs.preset) == "string" and raw_prefs.preset ~= "" then raw_prefs.preset else "build_review")
+		local wf_project = ui.use_state(initial_project)
+		local wf_primary_harness = ui.use_state(trim(raw_prefs.primary_harness))
+		local wf_primary_model = ui.use_state(trim(raw_prefs.primary_model) :: string?)
+		local wf_primary_effort = ui.use_state(trim(raw_prefs.primary_effort))
+		local wf_secondary_harness = ui.use_state(trim(raw_prefs.secondary_harness))
+		local wf_secondary_model = ui.use_state(trim(raw_prefs.secondary_model) :: string?)
+		local wf_secondary_effort = ui.use_state(trim(raw_prefs.secondary_effort))
+		local wf_auto_report = ui.use_state(if raw_prefs.auto_report == nil then true else raw_prefs.auto_report == true)
+
+		-- Launch tab ephemeral draft state
 		local wf_captain_id = ui.use_state("")
 		local wf_captain_name = ui.use_state("")
-		local wf_project = ui.use_state("")
-		local wf_primary_harness = ui.use_state("")
 		local wf_primary_custom = ui.use_state("")
-		local wf_primary_model = ui.use_state("" :: string?)
-		local wf_secondary_harness = ui.use_state("")
 		local wf_secondary_custom = ui.use_state("")
-		local wf_secondary_model = ui.use_state("" :: string?)
 		local wf_task = ui.use_state("")
 		local wf_subtasks = ui.use_state("")
 		local wf_rules = ui.use_state("")
-		local wf_auto_report = ui.use_state(true)
 		local wf_options_open = ui.use_state(false)
 		local wf_busy = ui.use_state(false)
-		local launch_attachments = ui.use_state({} :: { AttachmentItem })
+		local launch_attachments = ui.use_state({} :: { any })
 		local launch_att_hover = ui.use_state(false)
 		local launch_att_open = ui.use_state(false)
 		local launch_att_path = ui.use_state("")
+
+		-- Persist sticky defaults cleanly without overwriting unhydrated store
+		local awaiting_store_hydrate = type(shared_prefs) ~= "table" and type(stored_prefs) ~= "table"
+		local last_saved_sig = prefs_signature({
+			preset = wf_preset:peek(),
+			project = wf_project:peek(),
+			primary_harness = wf_primary_harness:peek(),
+			primary_model = trim(wf_primary_model:peek()),
+			primary_effort = wf_primary_effort:peek(),
+			secondary_harness = wf_secondary_harness:peek(),
+			secondary_model = trim(wf_secondary_model:peek()),
+			secondary_effort = wf_secondary_effort:peek(),
+			auto_report = wf_auto_report:peek(),
+		})
+
+		ui.effect(function()
+			local disk = launch_prefs_store:get()
+			if awaiting_store_hydrate and type(disk) == "table" then
+				awaiting_store_hydrate = false
+				local disk_proj = trim(disk.project)
+				if disk_proj == "" then
+					disk_proj = resolve_active_project()
+				end
+				if type(disk.preset) == "string" and disk.preset ~= "" then
+					wf_preset:set(disk.preset)
+				end
+				wf_project:set(disk_proj)
+				wf_primary_harness:set(trim(disk.primary_harness))
+				wf_primary_model:set(trim(disk.primary_model))
+				wf_primary_effort:set(trim(disk.primary_effort))
+				wf_secondary_harness:set(trim(disk.secondary_harness))
+				wf_secondary_model:set(trim(disk.secondary_model))
+				wf_secondary_effort:set(trim(disk.secondary_effort))
+				if disk.auto_report ~= nil then
+					wf_auto_report:set(disk.auto_report == true)
+				end
+				local hydrated: LaunchPrefs = {
+					preset = wf_preset:peek(),
+					project = wf_project:peek(),
+					primary_harness = wf_primary_harness:peek(),
+					primary_model = trim(wf_primary_model:peek()),
+					primary_effort = wf_primary_effort:peek(),
+					secondary_harness = wf_secondary_harness:peek(),
+					secondary_model = trim(wf_secondary_model:peek()),
+					secondary_effort = wf_secondary_effort:peek(),
+					auto_report = wf_auto_report:peek(),
+				}
+				last_saved_sig = prefs_signature(hydrated)
+				launch_prefs_state:set(hydrated)
+			end
+		end)
+
+		ui.effect(function()
+			local snap: LaunchPrefs = {
+				preset = wf_preset:get(),
+				project = wf_project:get(),
+				primary_harness = wf_primary_harness:get(),
+				primary_model = trim(wf_primary_model:get()),
+				primary_effort = wf_primary_effort:get(),
+				secondary_harness = wf_secondary_harness:get(),
+				secondary_model = trim(wf_secondary_model:get()),
+				secondary_effort = wf_secondary_effort:get(),
+				auto_report = wf_auto_report:get(),
+			}
+			local sig = prefs_signature(snap)
+			if sig ~= last_saved_sig then
+				awaiting_store_hydrate = false
+				last_saved_sig = sig
+				launch_prefs_state:set(snap)
+				launch_prefs_store:set(snap)
+			end
+		end)
+
+		-- Consume launch intent from client (on mount + reactive updates)
+		local function apply_launch_intent()
+			local intent: any = nil
+			if type(client.consume_launch_intent) == "function" then
+				local ok, res = pcall(client.consume_launch_intent)
+				if ok and type(res) == "table" then
+					intent = res
+				end
+			elseif client.launch_intent ~= nil and type(client.launch_intent.peek) == "function" then
+				local ok, res = pcall(function()
+					return client.launch_intent:peek()
+				end)
+				if ok and type(res) == "table" then
+					intent = res
+					if type(client.launch_intent.set) == "function" then
+						pcall(function()
+							client.launch_intent:set(nil)
+						end)
+					end
+				end
+			end
+			if type(intent) ~= "table" then
+				return
+			end
+			if type(intent.preset) == "string" and intent.preset ~= "" then
+				wf_preset:set(intent.preset)
+				active_panel:set("none")
+				active_tab:set("launch")
+			elseif type(intent.tab) == "string" and intent.tab ~= "" then
+				active_panel:set("none")
+				active_tab:set(intent.tab)
+			end
+			if type(intent.task) == "string" and trim(intent.task) ~= "" then
+				wf_task:set(intent.task)
+			end
+		end
+
+		apply_launch_intent()
+		ui.effect(function()
+			if client.launch_intent ~= nil and type(client.launch_intent.get) == "function" then
+				local pending = client.launch_intent:get()
+				if type(pending) == "table" then
+					apply_launch_intent()
+				end
+			end
+		end)
 
 		-- Edit Captain sub-panel state
 		local ec_chat_id = ui.use_state("")
@@ -351,7 +275,8 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 		local sw_harness = ui.use_state("")
 		local sw_custom_harness = ui.use_state("")
 		local sw_model = ui.use_state("" :: string?)
-		local sw_project = ui.use_state("")
+		local sw_effort = ui.use_state("")
+		local sw_project = ui.use_state(initial_project)
 		local sw_enable_handoff = ui.use_state(false)
 		local sw_handoff_role = ui.use_state("reviewer")
 		local sw_handoff_harness = ui.use_state("")
@@ -359,7 +284,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			"Review the previous worker's output read-only. Check actual files and git diff, list Critical vs Minor issues.\n\nPrevious report:\n{{REPORT}}"
 		)
 		local sw_busy = ui.use_state(false)
-		local spawn_attachments = ui.use_state({} :: { AttachmentItem })
+		local spawn_attachments = ui.use_state({} :: { any })
 		local sw_att_hover = ui.use_state(false)
 		local sw_att_open = ui.use_state(false)
 		local sw_att_path = ui.use_state("")
@@ -380,7 +305,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 		local st_status = ui.use_state("idle")
 		local st_text = ui.use_state("")
 		local st_busy = ui.use_state(false)
-		local steer_attachments = ui.use_state({} :: { AttachmentItem })
+		local steer_attachments = ui.use_state({} :: { any })
 		local st_att_hover = ui.use_state(false)
 		local st_att_open = ui.use_state(false)
 		local st_att_path = ui.use_state("")
@@ -431,68 +356,6 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 					pcall(client.set_deck_dirty, false)
 				end
 			end)
-		end
-
-		local function add_attachments(att_state: State<{ AttachmentItem }>, raw_input: any): number
-			local entries = normalize_attachment_entries(raw_input)
-			if #entries == 0 then
-				return 0
-			end
-			local current = att_state:peek() or {}
-			local next_list: { AttachmentItem } = {}
-			local seen: { [string]: boolean } = {}
-			for _, item in current do
-				table.insert(next_list, item)
-				seen[item.path] = true
-			end
-			local added = 0
-			local hit_limit = false
-			for _, entry in entries do
-				if #next_list >= MAX_ATTACHMENTS then
-					hit_limit = true
-					break
-				end
-				if not seen[entry.path] then
-					seen[entry.path] = true
-					local name = if entry.name and entry.name ~= "" then entry.name else basename_of(entry.path)
-					table.insert(next_list, {
-						path = entry.path,
-						name = name,
-						is_image = is_image_path(entry.path),
-					})
-					added += 1
-				end
-			end
-			if added > 0 then
-				att_state:set(next_list)
-			end
-			if hit_limit then
-				zeron.toast(zeron.s("toast.max_attachments"))
-			end
-			return added
-		end
-
-		local function remove_attachment(att_state: State<{ AttachmentItem }>, target_path: string)
-			local current = att_state:peek() or {}
-			local next_list: { AttachmentItem } = {}
-			for _, item in current do
-				if item.path ~= target_path then
-					table.insert(next_list, item)
-				end
-			end
-			att_state:set(next_list)
-		end
-
-		local function attachment_paths(att_state: State<{ AttachmentItem }>): { string }?
-			local current = att_state:peek() or {}
-			if #current == 0 then
-				return nil
-			end
-			local paths: { string } = {}
-			for _, item in current do
-				table.insert(paths, item.path)
-			end
-			return paths
 		end
 
 		local function can_close_deck(): boolean
@@ -572,378 +435,15 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			return if s and type(s.events) == "table" then #s.events else 0
 		end
 
-		local function collect_attention_items(): { any }
-			local s = client.state:get() or {}
-			local ok_sess, sessions = pcall(zeron.sessions)
-			local live_sessions: { [string]: any } = if ok_sess and type(sessions) == "table" then sessions else {}
-
-			if type(client.all_attention_items) == "function" then
-				local ok, list = pcall(client.all_attention_items)
-				if ok and type(list) == "table" then
-					return list
-				end
-			end
-
-			local out: { any } = {}
-			local seen_awaiting: { [string]: boolean } = {}
-
-			local function check_awaiting(chat_id: string, stored_status: string?): (boolean, any?, string?)
-				local sess = live_sessions[chat_id]
-				local live_st = if type(sess) == "table" then sess.status else nil
-				local req = if type(sess) == "table"
-					then (sess.pending_input or sess.pendingInput or sess.input_request)
-					else nil
-				local is_wait = stored_status == "awaiting_input"
-					or live_st == "awaiting_input"
-					or live_st == "awaitingInput"
-					or req ~= nil
-				if not is_wait then
-					return false, nil, nil
-				end
-				local req_detail: string? = nil
-				if type(req) == "table" then
-					local d = trim(req.title or req.prompt or req.question or req.message or req.description or req.command or req.tool)
-					if d ~= "" then
-						req_detail = d
-					end
-				elseif type(req) == "string" and trim(req) ~= "" then
-					req_detail = trim(req)
-				end
-				return true, req, req_detail
-			end
-
-			local caps = s.captains or {}
-			local workers = s.workers or {}
-
-			for _, w in workers do
-				if type(w) == "table" and type(w.chat_id) == "string" and w.chat_id ~= "" then
-					local is_wait, req, req_detail = check_awaiting(w.chat_id, w.status)
-					if is_wait and not seen_awaiting[w.chat_id] then
-						seen_awaiting[w.chat_id] = true
-						local cap = caps[w.captain_id]
-						table.insert(out, {
-							kind = "awaiting_input",
-							id = `aw:{w.chat_id}`,
-							captain_id = w.captain_id,
-							captain_name = if cap and trim(cap.name) ~= "" then cap.name else "Captain",
-							chat_id = w.chat_id,
-							role = if trim(w.role) ~= "" then w.role else "worker",
-							title = if trim(w.task) ~= "" then w.task else (w.role or "worker"),
-							detail = req_detail or trim(w.last_error) or "",
-							request = req,
-							status = "awaiting_input",
-							at = w.updated_at or 0,
-						})
-					end
-				end
-			end
-
-			for cid, cap in caps do
-				if type(cap) == "table" then
-					local cap_name = if trim(cap.name) ~= "" then cap.name else client.session_title(cid)
-					local is_wait, req, req_detail = check_awaiting(cid, cap.status)
-					if is_wait and not seen_awaiting[cid] then
-						seen_awaiting[cid] = true
-						table.insert(out, {
-							kind = "awaiting_input",
-							id = `aw:{cid}`,
-							captain_id = cid,
-							captain_name = cap_name,
-							chat_id = cid,
-							role = "captain",
-							title = cap_name,
-							detail = req_detail or trim(cap.mission) or "",
-							request = req,
-							status = "awaiting_input",
-							at = cap.updated_at or 0,
-						})
-					end
-					if type(cap.needs_you) == "table" then
-						for _, item in cap.needs_you do
-							if type(item) == "table" and not item.resolved then
-								local item_chat = if type(item.worker_chat) == "string" and item.worker_chat ~= ""
-									then item.worker_chat
-									else cid
-								local w_ref = workers[item_chat]
-								table.insert(out, {
-									kind = "needs_you",
-									id = item.id,
-									item_id = item.id,
-									captain_id = cid,
-									captain_name = cap_name,
-									chat_id = item_chat,
-									role = if w_ref and trim(w_ref.role) ~= "" then w_ref.role else "captain",
-									title = item.title or "",
-									detail = item.detail or "",
-									status = "needs_you",
-									at = item.created_at or 0,
-								})
-							end
-						end
-					end
-				end
-			end
-
-			table.sort(out, function(a: any, b: any): boolean
-				local pa = if a.kind == "awaiting_input" then 1 else 0
-				local pb = if b.kind == "awaiting_input" then 1 else 0
-				if pa ~= pb then
-					return pa > pb
-				end
-				return (tonumber(a.at) or 0) > (tonumber(b.at) or 0)
-			end)
-			return out
-		end
-
-		local function safe_crew_summary(captain_id: string, crew: { any }, cap: any): {
-			total: number,
-			running: number,
-			completed: number,
-			attention: number,
-			awaiting: number,
-			errored: number,
-		}
-			if type(client.crew_summary) == "function" then
-				local ok, res = pcall(client.crew_summary, captain_id)
-				if ok and type(res) == "table" then
-					return {
-						total = tonumber(res.total) or #crew,
-						running = tonumber(res.running) or 0,
-						completed = tonumber(res.completed or res.done) or 0,
-						attention = tonumber(res.attention) or 0,
-						awaiting = tonumber(res.awaiting) or 0,
-						errored = tonumber(res.errored) or 0,
-					}
-				end
-			end
-			local running, completed, awaiting, errored, ny_count = 0, 0, 0, 0, 0
-			for _, w in crew do
-				if type(w) == "table" then
-					if w.status == "running" then
-						running += 1
-					elseif w.status == "completed" then
-						completed += 1
-					elseif w.status == "awaiting_input" then
-						awaiting += 1
-					elseif w.status == "errored" or w.status == "limited" then
-						errored += 1
-					end
-				end
-			end
-			if type(cap) == "table" then
-				if cap.status == "awaiting_input" then
-					awaiting += 1
-				end
-				if type(cap.needs_you) == "table" then
-					for _, item in cap.needs_you do
-						if type(item) == "table" and not item.resolved then
-							ny_count += 1
-						end
-					end
-				end
-			end
-			return {
-				total = #crew,
-				running = running,
-				completed = completed,
-				attention = awaiting + errored + ny_count,
-				awaiting = awaiting,
-				errored = errored,
-			}
-		end
-
-		local answering_chats: { [string]: boolean } = {}
-		local function handle_answer_input(chat_id: string, decision: "allow" | "deny", request: any?)
-			local cid = trim(chat_id)
-			if cid == "" or answering_chats[cid] then
-				return
-			end
-			local ok_toast = if decision == "allow" then zeron.s("toast.approved") else zeron.s("toast.denied")
-			local function fallback_open()
-				if decision == "allow" then
-					zeron.toast(zeron.s("toast.opened_to_respond"))
-				end
-				open_chat_and_close(cid)
-			end
-			local function handle_res(res: any)
-				answering_chats[cid] = nil
-				local succeeded = res == true or (type(res) == "table" and res.ok == true)
-				if succeeded then
-					zeron.toast(ok_toast)
-					if type(client.refresh) == "function" then
-						pcall(client.refresh)
-					end
-				else
-					fallback_open()
-				end
-			end
-			if type(client.answer_input) ~= "function" then
-				fallback_open()
-				return
-			end
-			answering_chats[cid] = true
-			local call_ok, res = pcall(client.answer_input, cid, decision, nil, request)
-			if not call_ok then
-				answering_chats[cid] = nil
-				fallback_open()
-				return
-			end
-			if type(res) == "table" and type(res.after) == "function" then
-				res:after(function(resolved: any)
-					handle_res(resolved)
-				end, function()
-					answering_chats[cid] = nil
-					fallback_open()
-				end)
-			else
-				handle_res(res)
-			end
-		end
-
-		local function captain_picker_options(include_new: boolean): { any }
-			local opts: { any } = {}
-			if include_new then
-				table.insert(opts, { value = "", label = "Auto-create new Captain" })
-			end
-			local s = client.state:get()
-			local list: { any } = {}
-			for _, cap in (s and s.captains or {}) do
-				table.insert(list, cap)
-			end
-			table.sort(list, function(a: any, b: any): boolean
-				return (a.updated_at or 0) > (b.updated_at or 0)
-			end)
-			for _, cap in list do
-				table.insert(opts, { value = cap.chat_id, label = cap.name or client.session_title(cap.chat_id) })
-			end
-			return opts
-		end
-
-		local function unassigned_chat_options(): { any }
-			local s = client.state:get() or {}
-			local caps = s.captains or {}
-			local workers = s.workers or {}
-			local list: { any } = {}
-			for id, sess in zeron.sessions() do
-				if not caps[id] and not workers[id] then
-					local title = if type(sess.title) == "string" and sess.title ~= ""
-						then sess.title
-						else string.sub(id, 1, 8)
-					table.insert(list, { id = id, title = title, updated = sess.updated or 0 })
-				end
-			end
-			table.sort(list, function(a: any, b: any): boolean
-				return a.updated > b.updated
-			end)
-			local opts: { any } = {}
-			for _, item in list do
-				table.insert(opts, { value = item.id, label = item.title })
-			end
-			if #opts == 0 then
-				table.insert(opts, { value = "", label = "No unassigned chats available" })
-			end
-			return opts
-		end
-
-		-- Searchable 360px Dropdown for model selection, solid opaque `$zeron.window` trigger
-		local function model_items_for(harness_id: string?): { Dropdown.Item }
-			local raw = client.models_for(harness_id)
-			local items: { Dropdown.Item } = {}
-			for _, m in raw do
-				local val = if type(m.value) == "string" then m.value else ""
-				local lbl = if type(m.label) == "string" and m.label ~= "" then m.label else val
-				table.insert(items, {
-					value = val,
-					label = lbl,
-					hint = if type(m.hint) == "string" and m.hint ~= "" then m.hint else nil,
-					mark = if type(m.mark) == "string" and m.mark ~= "" then m.mark :: any else nil,
-					icon = if val == "" then "settings" :: any else nil,
-				})
-			end
-			return items
-		end
-
-		local function model_dropdown(
-			model_state: State<string?>,
-			harness_state: State<string>,
-			custom_state: State<string>?
-		): Node
-			local function current_harness(): string
-				if custom_state then
-					local c = trim(custom_state:get())
-					if c ~= "" then
-						return c
-					end
-				end
-				return harness_state:get()
-			end
-
-			local function current_items(): { Dropdown.Item }
-				return model_items_for(current_harness())
-			end
-
-			local function chosen_label(): string
-				local v = trim(model_state:get())
-				if v == "" then
-					return zeron.s("deck.composer.model_default")
-				end
-				for _, item in current_items() do
-					if item.value == v then
-						return item.label
-					end
-				end
-				return short_model_name(current_harness(), v)
-			end
-
-			return Dropdown {
-				value = model_state,
-				items = current_items,
-				width = 360,
-				mark = true,
-				search = zeron.s("deck.composer.search_models"),
-				placeholder = zeron.s("deck.composer.model_default"),
-				label = zeron.s("deck.composer.label_model"),
-				placement = { side = "bottom", align = "start", offset = 4 },
-				trigger = function(menu: Dropdown.Menu): Node
-					return ui.button {
-						w_full = true,
-						h = 28,
-						px = "$space.2",
-						gap = "$space.2",
-						items = "center",
-						justify = "between",
-						rounded = "$radius.md",
-						bg = "$zeron.window",
-						border = 1,
-						border_color = function(): string
-							return if menu.open:get() then "$accent" else "$border"
-						end,
-						hover = { bg = "$zeron.menu.solid", border_color = "$border.strong" },
-						active = { bg = "$zeron.menu.solid" },
-						cursor = "pointer",
-						on_click = menu.toggle,
-						ui.text {
-							chosen_label,
-							grow = 1,
-							min_w = 0,
-							truncate = true,
-							text_size = "$font.size.xs",
-							color = function(): string
-								return if trim(model_state:get()) == "" then "$text.secondary" else "$text.primary"
-							end,
-						},
-						Icon { name = "alt-arrow-down", size = 11, color = "$text.tertiary" },
-					}
-				end,
-			}
-		end
-
 		local function open_spawn_for(cap: any)
 			sw_captain_id:set(cap.chat_id)
 			sw_captain_name:set(cap.name or "Captain")
 			sw_role:set("builder")
 			sw_task:set("")
 			sw_prompt:set("")
+			if trim(sw_project:peek()) == "" then
+				sw_project:set(wf_project:peek())
+			end
 			spawn_attachments:set({})
 			sw_att_hover:set(false)
 			sw_att_open:set(false)
@@ -972,18 +472,14 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			if preselected_captain_id and preselected_captain_id ~= "" then
 				at_captain_id:set(preselected_captain_id)
 			else
-				local opts = captain_picker_options(false)
-				if #opts > 0 then
-					at_captain_id:set(opts[1].value)
-				else
-					at_captain_id:set("")
-				end
+				local opts = S.captain_picker_options(false)
+				at_captain_id:set(if #opts > 0 then opts[1].value else "")
 			end
 			active_panel:set("attach")
 		end
 
 		local function open_attach_from_captain(cap: any)
-			local chat_opts = unassigned_chat_options()
+			local chat_opts = S.unassigned_chat_options()
 			local first_chat = if #chat_opts > 0 then chat_opts[1].value else ""
 			local first_label = if #chat_opts > 0 and first_chat ~= "" then chat_opts[1].label else "Attached chat"
 			open_attach_for(first_chat, first_label, cap.chat_id)
@@ -1046,7 +542,10 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			local secondary_h = if s_custom ~= "" then s_custom else wf_secondary_harness:peek()
 			local primary_m = trim(wf_primary_model:peek())
 			local secondary_m = trim(wf_secondary_model:peek())
-			local atts = attachment_paths(launch_attachments)
+			local primary_e = trim(wf_primary_effort:peek())
+			local secondary_e = trim(wf_secondary_effort:peek())
+			local target_cap = trim(wf_captain_id:peek())
+			local atts = S.attachment_paths(launch_attachments)
 
 			local function clear_launch_draft()
 				wf_task:set("")
@@ -1068,6 +567,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 					prompt = task,
 					harness = primary_h,
 					model = primary_m,
+					effort = if primary_e ~= "" then primary_e else nil,
 					project = wf_project:peek(),
 					auto_report = wf_auto_report:peek(),
 					attachments = atts,
@@ -1087,13 +587,16 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 
 			client.call("launch_workflow", {
 				preset = mode,
-				captain_id = wf_captain_id:peek(),
+				captain_id = target_cap,
+				virtual_captain = target_cap == "",
 				captain_name = if custom_title ~= "" then custom_title else nil,
 				project = wf_project:peek(),
 				primary_harness = primary_h,
 				primary_model = primary_m,
+				primary_effort = if primary_e ~= "" then primary_e else nil,
 				secondary_harness = secondary_h,
 				secondary_model = secondary_m,
+				secondary_effort = if secondary_e ~= "" then secondary_e else nil,
 				task = task,
 				subtasks = wf_subtasks:peek(),
 				rules = wf_rules:peek(),
@@ -1152,6 +655,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			sw_busy:set(true)
 			local custom = trim(sw_custom_harness:peek())
 			local harness = if custom ~= "" then custom else sw_harness:peek()
+			local eff = trim(sw_effort:peek())
 			local handoff: any = nil
 			if sw_enable_handoff:peek() then
 				handoff = {
@@ -1167,9 +671,10 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 				prompt = prompt,
 				harness = harness,
 				model = trim(sw_model:peek()),
+				effort = if eff ~= "" then eff else nil,
 				project = sw_project:peek(),
 				handoff = handoff,
-				attachments = attachment_paths(spawn_attachments),
+				attachments = S.attachment_paths(spawn_attachments),
 			}):after(function()
 				sw_busy:set(false)
 				active_panel:set("none")
@@ -1229,7 +734,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 				chat_id = cid,
 				text = txt,
 				mode = mode,
-				attachments = attachment_paths(steer_attachments),
+				attachments = S.attachment_paths(steer_attachments),
 			}):after(function()
 				st_busy:set(false)
 				st_text:set("")
@@ -1288,6 +793,36 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			end
 		end
 
+		local function handle_key_event(ev: any): boolean?
+			if type(ev) ~= "table" then
+				return nil
+			end
+			if ev.key == "Escape" then
+				if active_panel:peek() ~= "none" then
+					close_panel()
+					return true
+				elseif can_close_deck() then
+					close_deck()
+					return true
+				end
+				return nil
+			end
+			if (ev.ctrl or ev.cmd or ev.meta) and ev.key == "Enter" then
+				local p = active_panel:peek()
+				if p == "none" and active_tab:peek() == "launch" then
+					submit_composer()
+					return true
+				elseif p == "steer" then
+					submit_steer("steer")
+					return true
+				elseif p == "spawn" then
+					submit_spawn_worker()
+					return true
+				end
+			end
+			return nil
+		end
+
 		local function matches_query(cap: any, crew: { any }, q: string): boolean
 			if q == "" then
 				return true
@@ -1306,825 +841,13 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			return false
 		end
 
-		-- ── Collapsible Vertical Info Well (Live Digest / Shared Rules) ───
-		local function build_collapsible_well(
-			label: string,
-			label_color: string,
-			raw_text: string,
-			is_expanded: boolean,
-			on_toggle: () -> ()
-		): Node
-			local preview, _ = collapse_preview(raw_text, 140)
-			return ui.column {
-				w_full = true,
-				rounded = "$radius.md",
-				bg = "$zeron.window",
-				border = 1,
-				border_color = "$border.subtle",
-				px = "$space.2",
-				py = "$space.2",
-				gap = "$space.1",
-				ui.row {
-					w_full = true,
-					items = "center",
-					justify = "between",
-					gap = "$space.2",
-					ui.text {
-						label,
-						color = label_color,
-						weight = "$font.weight.medium",
-						text_size = "$font.size.xs",
-					},
-					Button {
-						size = "xs",
-						tone = "ghost",
-						on_click = on_toggle,
-						Icon { name = if is_expanded then "alt-arrow-up" else "alt-arrow-down", size = 11 },
-						if is_expanded then zeron.s("deck.fleet.collapse") else zeron.s("deck.fleet.expand"),
-					},
-				},
-				ui.text {
-					if is_expanded then raw_text else preview,
-					w_full = true,
-					color = "$text.secondary",
-					text_size = "$font.size.xs",
-					wrap = true,
-				},
-			}
-		end
-
-		-- ── Reusable Attachment-Capable Prompt Well ────────────────────
-		local function build_attachment_prompt_box(opts: {
-			text_state: State<string>,
-			placeholder: string | () -> string,
-			rows: number?,
-			max_rows: number?,
-			min_height: number?,
-			attachments: State<{ AttachmentItem }>,
-			hovering: State<boolean>,
-			path_open: State<boolean>,
-			path_text: State<string>,
-		}): Node
-			local function add_from_input()
-				local raw = strip_path_quotes(opts.path_text:peek())
-				if raw == "" then
-					zeron.toast(zeron.s("toast.enter_path"))
-					return
-				end
-				add_attachments(opts.attachments, raw)
-				opts.path_text:set("")
-			end
-
-			local function handle_clipboard_value(val: any)
-				local cleaned = strip_path_quotes(val)
-				if cleaned ~= "" then
-					add_attachments(opts.attachments, cleaned)
-				else
-					zeron.toast(zeron.s("toast.clipboard_empty"))
-				end
-			end
-
-			local function paste_from_clipboard()
-				local ok_clip, clip_res = pcall(function(): any
-					local cb = (ui :: any).clipboard
-					if type(cb) == "table" and type(cb.read) == "function" then
-						return cb.read()
-					end
-					return nil
-				end)
-				if not ok_clip then
-					zeron.toast(zeron.s("toast.clipboard_empty"))
-					return
-				end
-				if type(clip_res) == "table" and type(clip_res.after) == "function" then
-					clip_res:after(function(val: any)
-						handle_clipboard_value(val)
-					end, function()
-						zeron.toast(zeron.s("toast.clipboard_empty"))
-					end)
-				else
-					handle_clipboard_value(clip_res)
-				end
-			end
-
-			return ui.column {
-				w_full = true,
-				gap = "$space.1",
-				ui.column {
-					w_full = true,
-					min_h = opts.min_height,
-					rounded = "$radius.md",
-					bg = "$zeron.window",
-					border = 1,
-					border_color = function(): string
-						return if opts.hovering:get() then "$accent" else "$border"
-					end,
-					on_file_hover = function(active: any)
-						opts.hovering:set(not not active)
-					end,
-					on_file_drop = function(files: any)
-						opts.hovering:set(false)
-						add_attachments(opts.attachments, files)
-					end,
-					TextArea {
-						value = opts.text_state,
-						placeholder = opts.placeholder,
-						rows = opts.rows or 3,
-						max_rows = opts.max_rows or 4,
-						size = "sm",
-						w_full = true,
-					},
-					ui.show(function(): boolean
-						return opts.hovering:get()
-					end, ui.row {
-						w_full = true,
-						px = "$space.2",
-						py = "$space.1",
-						gap = "$space.1",
-						items = "center",
-						bg = "$zeron.menu.solid",
-						rounded = "$radius.sm",
-						Icon { name = "gallery", size = 12, color = "$accent" },
-						ui.text {
-							zeron.s("deck.attachments.drop_hint"),
-							text_size = "$font.size.xs",
-							weight = "$font.weight.medium",
-							color = "$accent",
-						},
-					}),
-				},
-
-				-- Attachment Preview Chips Row
-				ui.show(function(): boolean
-					return #opts.attachments:get() > 0
-				end, ui.presence(function(): string
-					local list = opts.attachments:get()
-					local parts: { string } = {}
-					for _, item in list do
-						table.insert(parts, item.path)
-					end
-					return table.concat(parts, "|")
-				end, function(): Node
-					local list = opts.attachments:peek() or {}
-					if #list == 0 then
-						return ui.div {}
-					end
-					local chips: { Node } = {}
-					for _, item in list do
-						local item_path = item.path
-						local thumb: Node
-						if item.is_image then
-							local ok_img, img_node = pcall(ui.image, {
-								src = item_path,
-								w = 20,
-								h = 20,
-								rounded = "$radius.sm",
-								fit = "cover",
-							})
-							if ok_img and img_node ~= nil then
-								thumb = img_node
-							else
-								thumb = Icon { name = "gallery", size = 13, color = "$accent" }
-							end
-						else
-							thumb = Icon { name = "document", size = 13, color = "$text.secondary" }
-						end
-						table.insert(
-							chips,
-							ui.row {
-								shrink = 0,
-								bg = "$zeron.menu.solid",
-								border = 1,
-								border_color = "$border.strong",
-								rounded = "$radius.md",
-								px = "$space.2",
-								py = "$space.1",
-								gap = "$space.1",
-								items = "center",
-								tooltip = item_path,
-								thumb,
-								ui.text {
-									item.name,
-									max_w = 130,
-									truncate = true,
-									text_size = "$font.size.xs",
-									color = "$text.primary",
-								},
-								ui.button {
-									w = 16,
-									h = 16,
-									rounded = "$radius.sm",
-									items = "center",
-									justify = "center",
-									bg = "$zeron.menu.solid",
-									hover = { bg = "$zeron.window" },
-									cursor = "pointer",
-									tooltip = zeron.s("deck.attachments.remove"),
-									on_click = function()
-										remove_attachment(opts.attachments, item_path)
-									end,
-									Icon { name = "close", size = 10, color = "$text.tertiary" },
-								},
-							}
-						)
-					end
-					return ui.row {
-						w_full = true,
-						flex_wrap = true,
-						items = "center",
-						gap = "$space.1",
-						table.unpack(chips),
-					}
-				end, { w_full = true })),
-
-				-- Compact Attachment Toolbar (+ Image / File toggle & drag hint)
-				ui.row {
-					w_full = true,
-					items = "center",
-					justify = "between",
-					gap = "$space.2",
-					ui.row {
-						items = "center",
-						gap = "$space.2",
-						Button {
-							size = "xs",
-							tone = "ghost",
-							on_click = function()
-								opts.path_open:set(not opts.path_open:peek())
-							end,
-							Icon { name = "plus", size = 11 },
-							zeron.s("deck.attachments.add_btn"),
-						},
-						ui.text {
-							zeron.s("deck.attachments.drag_tip"),
-							text_size = "$font.size.xs",
-							color = "$text.tertiary",
-							truncate = true,
-						},
-					},
-					ui.show(function(): boolean
-						return #opts.attachments:get() > 0
-					end, ui.text {
-						function(): string
-							return `{#opts.attachments:get()}/{MAX_ATTACHMENTS}`
-						end,
-						text_size = "$font.size.xs",
-						color = "$text.tertiary",
-						tabular = true,
-					}),
-				},
-
-				-- Collapsible 1-line Path Bar
-				ui.show(function(): boolean
-					return opts.path_open:get()
-				end, ui.row {
-					w_full = true,
-					items = "center",
-					gap = "$space.1",
-					bg = "$zeron.window",
-					rounded = "$radius.md",
-					border = 1,
-					border_color = "$border.subtle",
-					px = "$space.2",
-					py = "$space.1",
-					TextField {
-						value = opts.path_text,
-						placeholder = zeron.s("deck.attachments.path_placeholder"),
-						size = "sm",
-						grow = 1,
-						min_w = 0,
-						on_commit = add_from_input,
-					},
-					Button {
-						size = "xs",
-						tone = "secondary",
-						on_click = add_from_input,
-						zeron.s("deck.attachments.add_confirm"),
-					},
-					Button {
-						size = "xs",
-						tone = "ghost",
-						on_click = paste_from_clipboard,
-						zeron.s("deck.attachments.paste_clipboard"),
-					},
-				}),
-			}
-		end
-
-		-- ── Launch Tab (Compact 1-Box Mission Composer) ───────────────────
-		local function build_launch(): Node
-			local composer_modes = {
-				{ value = "build_review", label = zeron.s("deck.composer.mode_build_review") },
-				{ value = "fanout", label = zeron.s("deck.composer.mode_fanout") },
-				{ value = "compare", label = zeron.s("deck.composer.mode_compare") },
-				{ value = "captain", label = zeron.s("deck.composer.mode_captain") },
-			}
-
-			local function count_fanout_workers(): number
-				local raw = trim(wf_subtasks:get())
-				if raw == "" then
-					return 1
-				end
-				local n = 0
-				for line in string.gmatch(raw, "[^\r\n]+") do
-					local clean = trim((string.gsub(line, "^[-*%d%.%)]+%s*", "")))
-					if clean ~= "" then
-						n += 1
-						if n >= 8 then
-							break
-						end
-					end
-				end
-				return math.max(1, n)
-			end
-
-			local function launch_footer_summary(): string
-				local m = wf_preset:get()
-				local agents_n = if m == "build_review" or m == "compare"
-					then 2
-					elseif m == "fanout" then count_fanout_workers()
-					else 1
-				local atts = launch_attachments:get()
-				local n_att = #atts
-				local has_prompt = trim(wf_task:get()) ~= ""
-				if not has_prompt and n_att == 0 then
-					return zeron.s("deck.composer.footer_ready")
-				end
-				local agent_label = if agents_n == 1
-					then zeron.s("deck.composer.footer_agents_one", { n = agents_n })
-					else zeron.s("deck.composer.footer_agents_many", { n = agents_n })
-				if n_att == 0 then
-					return agent_label
-				end
-				local all_images = true
-				for _, item in atts do
-					if not item.is_image then
-						all_images = false
-						break
-					end
-				end
-				local att_label = if all_images
-					then (if n_att == 1
-						then zeron.s("deck.composer.footer_images_one", { n = n_att })
-						else zeron.s("deck.composer.footer_images_many", { n = n_att }))
-					else (if n_att == 1
-						then zeron.s("deck.composer.footer_files_one", { n = n_att })
-						else zeron.s("deck.composer.footer_files_many", { n = n_att }))
-				return `{agent_label} · {att_label}`
-			end
-
-			return ui.column {
-				w_full = true,
-				bg = "$zeron.menu.solid",
-				rounded = "$radius.lg",
-				border = 1,
-				border_color = "$border.strong",
-				p = "$space.3",
-				gap = "$space.2",
-
-				-- 1. Top row: 4-Mode Segmented control + "+ Options" toggle
-				ui.row {
-					w_full = true,
-					items = "center",
-					justify = "between",
-					gap = "$space.2",
-					ui.row {
-						grow = 1,
-						min_w = 0,
-						Segmented {
-							value = wf_preset,
-							options = composer_modes,
-							fill = true,
-							label = zeron.s("deck.composer.title"),
-						},
-					},
-					Button {
-						size = "xs",
-						tone = "ghost",
-						on_click = function()
-							wf_options_open:set(not wf_options_open:peek())
-						end,
-						Icon { name = "settings", size = 11 },
-						function(): string
-							return if wf_options_open:get()
-								then zeron.s("deck.composer.options_hide")
-								else zeron.s("deck.composer.options_show")
-						end,
-					},
-				},
-
-				-- 2. Concise 1-line mode description
-				ui.text {
-					function(): string
-						local m = wf_preset:get()
-						if m == "build_review" then
-							return zeron.s("deck.composer.desc_build_review")
-						elseif m == "fanout" then
-							return zeron.s("deck.composer.desc_fanout")
-						elseif m == "compare" then
-							return zeron.s("deck.composer.desc_compare")
-						end
-						return zeron.s("deck.composer.desc_captain")
-					end,
-					w_full = true,
-					truncate = true,
-					text_size = "$font.size.xs",
-					color = "$text.tertiary",
-				},
-
-				-- 3. Prompt TextArea (`$zeron.window`) + Reference Image Attachment Bar
-				build_attachment_prompt_box({
-					text_state = wf_task,
-					placeholder = function(): string
-						local m = wf_preset:get()
-						if m == "build_review" then
-							return zeron.s("deck.composer.placeholder_build_review")
-						elseif m == "fanout" then
-							return zeron.s("deck.composer.placeholder_fanout")
-						elseif m == "compare" then
-							return zeron.s("deck.composer.placeholder_compare")
-						end
-						return zeron.s("deck.composer.placeholder_captain")
-					end,
-					rows = 3,
-					max_rows = 4,
-					min_height = 68,
-					attachments = launch_attachments,
-					hovering = launch_att_hover,
-					path_open = launch_att_open,
-					path_text = launch_att_path,
-				}),
-
-				-- Parallel Swarm Subtasks (only when mode == "fanout")
-				ui.show(function(): boolean
-					return wf_preset:get() == "fanout"
-				end, ui.column {
-					w_full = true,
-					gap = "$space.1",
-					ui.text {
-						zeron.s("deck.composer.subtasks_label"),
-						text_size = "$font.size.xs",
-						color = "$text.secondary",
-					},
-					solid_textarea_box(
-						TextArea {
-							value = wf_subtasks,
-							placeholder = zeron.s("deck.composer.subtasks_placeholder"),
-							rows = 2,
-							max_rows = 4,
-							size = "sm",
-							w_full = true,
-						},
-						52
-					),
-				}),
-
-				divider(),
-
-				-- 4. Project Row (PLACED DIRECTLY ABOVE Agent & Model Rows across ALL 4 modes)
-				ui.row {
-					w_full = true,
-					items = "center",
-					gap = "$space.2",
-					ui.row {
-						w = 92,
-						shrink = 0,
-						items = "center",
-						gap = "$space.1",
-						Icon { name = "folder", size = 13, color = "$text.tertiary" },
-						ui.text {
-							zeron.s("deck.composer.label_project"),
-							text_size = "$font.size.xs",
-							weight = "$font.weight.medium",
-							color = "$text.secondary",
-						},
-					},
-					ui.column {
-						grow = 1,
-						min_w = 0,
-						Select {
-							value = wf_project,
-							options = function()
-								return client.project_options()
-							end,
-							size = "sm",
-							w_full = true,
-						},
-					},
-				},
-
-				-- 5a. Agent & Model Row for 1-Agent Modes (`fanout` / `captain`)
-				ui.show(function(): boolean
-					local m = wf_preset:get()
-					return m == "fanout" or m == "captain"
-				end, ui.row {
-					w_full = true,
-					items = "center",
-					gap = "$space.2",
-					ui.row {
-						w = 92,
-						shrink = 0,
-						items = "center",
-						Badge.Badge {
-							function(): string
-								return if wf_preset:get() == "captain"
-									then zeron.s("deck.composer.stage_captain")
-									else zeron.s("deck.composer.stage_swarm")
-							end,
-							tone = "accent",
-							size = "sm",
-						},
-					},
-					ui.column {
-						w = 150,
-						shrink = 0,
-						Select {
-							value = wf_primary_harness,
-							options = function()
-								return client.harness_options(true)
-							end,
-							size = "sm",
-							w_full = true,
-							on_change = function()
-								wf_primary_model:set("")
-							end,
-						},
-					},
-					ui.column {
-						grow = 1,
-						min_w = 160,
-						model_dropdown(wf_primary_model, wf_primary_harness, wf_primary_custom),
-					},
-				}),
-
-				-- 5b. Agent & Model Rows for 2-Agent Modes (`build_review` / `compare`)
-				ui.show(function(): boolean
-					local m = wf_preset:get()
-					return m == "build_review" or m == "compare"
-				end, ui.column {
-					w_full = true,
-					gap = "$space.2",
-					-- Stage 1 Row
-					ui.row {
-						w_full = true,
-						items = "center",
-						gap = "$space.2",
-						ui.row {
-							w = 92,
-							shrink = 0,
-							items = "center",
-							Badge.Badge {
-								function(): string
-									return if wf_preset:get() == "compare"
-										then zeron.s("deck.composer.stage_candidate_a")
-										else zeron.s("deck.composer.stage_builder")
-								end,
-								tone = "accent",
-								size = "sm",
-							},
-						},
-						ui.column {
-							w = 150,
-							shrink = 0,
-							Select {
-								value = wf_primary_harness,
-								options = function()
-									return client.harness_options(true)
-								end,
-								size = "sm",
-								w_full = true,
-								on_change = function()
-									wf_primary_model:set("")
-								end,
-							},
-						},
-						ui.column {
-							grow = 1,
-							min_w = 160,
-							model_dropdown(wf_primary_model, wf_primary_harness, wf_primary_custom),
-						},
-					},
-					-- Stage 2 Row
-					ui.row {
-						w_full = true,
-						items = "center",
-						gap = "$space.2",
-						ui.row {
-							w = 92,
-							shrink = 0,
-							items = "center",
-							Badge.Badge {
-								function(): string
-									return if wf_preset:get() == "compare"
-										then zeron.s("deck.composer.stage_candidate_b")
-										else zeron.s("deck.composer.stage_reviewer")
-								end,
-								tone = "info",
-								size = "sm",
-							},
-						},
-						ui.column {
-							w = 150,
-							shrink = 0,
-							Select {
-								value = wf_secondary_harness,
-								options = function()
-									return client.harness_options(true)
-								end,
-								size = "sm",
-								w_full = true,
-								on_change = function()
-									wf_secondary_model:set("")
-								end,
-							},
-						},
-						ui.column {
-							grow = 1,
-							min_w = 160,
-							model_dropdown(wf_secondary_model, wf_secondary_harness, wf_secondary_custom),
-						},
-					},
-				}),
-
-				-- 6. Optional "+ Options" drawer (`$zeron.window` sunken well)
-				ui.show(function(): boolean
-					return wf_options_open:get()
-				end, ui.column {
-					w_full = true,
-					gap = "$space.2",
-					p = "$space.2",
-					rounded = "$radius.md",
-					bg = "$zeron.window",
-					border = 1,
-					border_color = "$border.subtle",
-					ui.row {
-						w_full = true,
-						flex_wrap = true,
-						gap = "$space.2",
-						ui.column {
-							grow = 1,
-							basis = 0,
-							min_w = 180,
-							gap = "$space.1",
-							Text {
-								zeron.s("deck.composer.label_captain_name"),
-								style = "caption",
-								tone = "secondary",
-							},
-							TextField {
-								value = wf_captain_name,
-								placeholder = zeron.s("deck.composer.captain_name_placeholder"),
-								size = "sm",
-								w_full = true,
-							},
-						},
-						ui.show(function(): boolean
-							return wf_preset:get() ~= "captain"
-						end, ui.column {
-							grow = 1,
-							basis = 0,
-							min_w = 180,
-							gap = "$space.1",
-							Text {
-								zeron.s("deck.composer.label_parent_captain"),
-								style = "caption",
-								tone = "secondary",
-							},
-							Select {
-								value = wf_captain_id,
-								options = function()
-									return captain_picker_options(true)
-								end,
-								size = "sm",
-								w_full = true,
-							},
-						}),
-					},
-					ui.column {
-						w_full = true,
-						gap = "$space.1",
-						Text {
-							zeron.s("deck.composer.label_shared_rules"),
-							style = "caption",
-							tone = "secondary",
-						},
-						TextField {
-							value = wf_rules,
-							placeholder = zeron.s("deck.composer.rules_placeholder"),
-							size = "sm",
-							w_full = true,
-						},
-					},
-					ui.row {
-						w_full = true,
-						flex_wrap = true,
-						gap = "$space.2",
-						ui.column {
-							grow = 1,
-							basis = 0,
-							min_w = 180,
-							gap = "$space.1",
-							Text {
-								zeron.s("deck.composer.label_custom_harness"),
-								style = "caption",
-								tone = "secondary",
-							},
-							TextField {
-								value = wf_primary_custom,
-								placeholder = zeron.s("deck.composer.custom_harness_placeholder"),
-								size = "sm",
-								w_full = true,
-							},
-						},
-						ui.show(function(): boolean
-							local m = wf_preset:get()
-							return m == "build_review" or m == "compare"
-						end, ui.column {
-							grow = 1,
-							basis = 0,
-							min_w = 180,
-							gap = "$space.1",
-							Text {
-								zeron.s("deck.composer.label_custom_secondary"),
-								style = "caption",
-								tone = "secondary",
-							},
-							TextField {
-								value = wf_secondary_custom,
-								placeholder = zeron.s("deck.composer.custom_secondary_placeholder"),
-								size = "sm",
-								w_full = true,
-							},
-						}),
-					},
-					ui.row {
-						w_full = true,
-						items = "center",
-						justify = "between",
-						gap = "$space.2",
-						pt = "$space.1",
-						ui.column {
-							grow = 1,
-							min_w = 0,
-							gap = 0,
-							ui.text {
-								zeron.s("deck.composer.auto_report_label"),
-								text_size = "$font.size.xs",
-								weight = "$font.weight.medium",
-								color = "$text.primary",
-							},
-							ui.text {
-								zeron.s("deck.composer.auto_report_hint"),
-								text_size = "$font.size.xs",
-								color = "$text.tertiary",
-								truncate = true,
-							},
-						},
-						Switch { value = wf_auto_report, label = zeron.s("deck.composer.auto_report_label") },
-					},
-				}),
-
-				divider(),
-
-				-- 7. Clean bottom Launch footer row
-				ui.row {
-					w_full = true,
-					items = "center",
-					justify = "between",
-					gap = "$space.2",
-					ui.text {
-						launch_footer_summary,
-						grow = 1,
-						min_w = 0,
-						truncate = true,
-						text_size = "$font.size.xs",
-						color = "$text.tertiary",
-						tabular = true,
-					},
-					Button {
-						tone = "primary",
-						size = "sm",
-						busy = wf_busy,
-						disabled = wf_busy,
-						on_click = submit_composer,
-						Icon { name = "action-play", size = 12 },
-						function(): string
-							return if wf_preset:get() == "captain"
-								then zeron.s("deck.composer.launch_captain")
-								else zeron.s("deck.composer.launch_mission")
-						end,
-					},
-				},
-			}
-		end
-
-		-- ── Fleet Tab (Compact Captain Cards + Clean 2-Line Crew) ─────────
+		-- ── Fleet Tab ─────────────────────────────────────────────────────
 		local function build_fleet(): Node
 			return ui.column {
 				w_full = true,
 				gap = "$space.2",
 
-				-- Fleet filter & bulk action bar (kept outside query-keyed presence for focus safety)
+				-- Fleet filter & bulk action bar
 				ui.show(function(): boolean
 					return captain_count() > 0 or worker_count() > 0
 				end, ui.row {
@@ -2177,12 +900,12 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 					},
 				}),
 
-				-- Permissions & Needs You Alert Card (ONLY when active awaiting_input or unresolved needs_you > 0)
+				-- Permissions & Needs You Alert Card
 				ui.show(function(): boolean
-					return #collect_attention_items() > 0
+					return #S.collect_attention_items() > 0
 				end, ui.presence(function(): string
 					local s = client.state:get()
-					local items = collect_attention_items()
+					local items = S.collect_attention_items()
 					if #items == 0 then
 						return ""
 					end
@@ -2198,7 +921,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 					if key == "" then
 						return ui.div {}
 					end
-					local items = collect_attention_items()
+					local items = S.collect_attention_items()
 					local att_rows: { Node } = {}
 					for idx, item in items do
 						local is_awaiting = item.kind == "awaiting_input"
@@ -2212,10 +935,8 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 
 						local reason_label = if is_awaiting
 							then zeron.s("deck.attention.awaiting_input")
-							elseif item.status == "limited"
-							then zeron.s("deck.attention.limited")
-							elseif item.status == "errored"
-							then zeron.s("deck.attention.errored")
+							elseif item.status == "limited" then zeron.s("deck.attention.limited")
+							elseif item.status == "errored" then zeron.s("deck.attention.errored")
 							else zeron.s("deck.attention.awaiting_input")
 
 						local raw_title = trim(item.title)
@@ -2257,7 +978,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 									size = "xs",
 									tone = "primary",
 									on_click = function()
-										handle_answer_input(item_chat, "allow", item.request)
+										S.handle_permission_decision(item_chat, "allow", item.request, open_chat_and_close)
 									end,
 									zeron.s("deck.attention.allow"),
 								},
@@ -2265,7 +986,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 									size = "xs",
 									tone = "danger",
 									on_click = function()
-										handle_answer_input(item_chat, "deny", item.request)
+										S.handle_permission_decision(item_chat, "deny", item.request, open_chat_and_close)
 									end,
 									zeron.s("deck.attention.deny"),
 								},
@@ -2403,8 +1124,9 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 						if not matches_query(cap, crew, q) then
 							continue
 						end
-						local sum = safe_crew_summary(cap.chat_id, crew, cap)
+						local sum = S.safe_crew_summary(cap.chat_id, crew, cap)
 						local has_attention = sum.attention > 0
+						local is_virtual = cap.virtual == true
 						local cap_name = trim(cap.name)
 						if cap_name == "" then
 							cap_name = client.session_title(cap.chat_id)
@@ -2414,7 +1136,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 						local mission_preview = if show_mission then (collapse_preview(cap_mission, 160)) else ""
 
 						local meta_parts: { string } = {}
-						local hm = format_harness_model(cap.harness, cap.model)
+						local hm = S.format_harness_model(cap.harness, cap.model)
 						if hm ~= "" then
 							table.insert(meta_parts, hm)
 						end
@@ -2430,7 +1152,6 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 						local cap_digest = trim(cap.digest)
 						local cap_rules = trim(cap.rules)
 
-						-- Crew Rows (Clean 2-line rows, NO ASCII tree chars)
 						local crew_section: Node
 						if #crew == 0 then
 							crew_section = ui.row {
@@ -2471,7 +1192,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 									w_title = client.session_title(w.chat_id)
 								end
 								local w_meta_parts: { string } = {}
-								local w_hm = format_harness_model(w.harness, w.model)
+								local w_hm = S.format_harness_model(w.harness, w.model)
 								if w_hm ~= "" then
 									table.insert(w_meta_parts, w_hm)
 								end
@@ -2496,7 +1217,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 										py = "$space.1",
 										gap = 3,
 
-										-- Worker Line 1: [StatusIcon] Title | [StatusBadge] [Steer] [Open] [Dismiss]
+										-- Worker Line 1: [StatusIcon] Title | [StatusBadge] [Stop/Retry] [Steer] [Open] [Detach]
 										ui.row {
 											w_full = true,
 											items = "center",
@@ -2528,6 +1249,45 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 													size = "sm",
 													dot = w.status == "running" or w.status == "awaiting_input",
 												},
+												if w.status == "running"
+													then IconButton {
+														icon = "close-circle",
+														size = "sm",
+														tone = "danger",
+														label = zeron.s("deck.fleet.stop_worker"),
+														on_click = function()
+															if worker_busy_map[w.chat_id] then
+																return
+															end
+															worker_busy_map[w.chat_id] = true
+															client.call("stop_worker", { worker_chat = w.chat_id }):after(function()
+																worker_busy_map[w.chat_id] = nil
+																zeron.toast(zeron.s("toast.worker_stopped"))
+															end, function()
+																worker_busy_map[w.chat_id] = nil
+															end)
+														end,
+													}
+													elseif w.status == "errored" or w.status == "limited"
+													then IconButton {
+														icon = "refresh",
+														size = "sm",
+														tone = "quiet",
+														label = zeron.s("deck.fleet.retry_worker"),
+														on_click = function()
+															if worker_busy_map[w.chat_id] then
+																return
+															end
+															worker_busy_map[w.chat_id] = true
+															client.call("retry_worker", { worker_chat = w.chat_id }):after(function()
+																worker_busy_map[w.chat_id] = nil
+																zeron.toast(zeron.s("toast.worker_retried"))
+															end, function()
+																worker_busy_map[w.chat_id] = nil
+															end)
+														end,
+													}
+													else nil,
 												IconButton {
 													icon = "chat-round-line",
 													size = "sm",
@@ -2560,7 +1320,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 											},
 										},
 
-										-- Worker Line 2 (indented 20px): High-contrast role pill + handoff + `{harness} · {model} · {age}`
+										-- Worker Line 2: Role pill + handoff + `{harness} · {model} · {age}`
 										ui.row {
 											w_full = true,
 											items = "center",
@@ -2601,7 +1361,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 												else nil,
 										},
 
-										-- Optional compact error well or 1-line reply preview
+										-- Optional error well or 1-line reply preview
 										if w_err ~= ""
 											then ui.div {
 												w_full = true,
@@ -2670,7 +1430,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 								p = "$space.3",
 								gap = "$space.2",
 
-								-- Header Row 1: Status + Name + Badges | + Worker, Attach, Inspector, Open, Edit, Delete
+								-- Header Row 1: Status + Name + Badges | Actions
 								ui.row {
 									w_full = true,
 									items = "center",
@@ -2692,6 +1452,9 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 											shrink = 1,
 										},
 										Badge.Badge { zeron.s("badges.captain"), tone = "accent", size = "sm" },
+										if is_virtual
+											then Badge.Badge { zeron.s("deck.fleet.virtual_badge"), tone = "info", size = "sm" }
+											else nil,
 										Badge.Badge {
 											if sum.running > 0
 												then `{sum.total} crew · {sum.running} active`
@@ -2742,15 +1505,38 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 												open_inspector_and_close(cap.chat_id)
 											end,
 										},
-										IconButton {
-											icon = "arrow-up-right",
-											size = "sm",
-											tone = "quiet",
-											label = zeron.s("deck.fleet.open_chat"),
-											on_click = function()
-												open_chat_and_close(cap.chat_id)
-											end,
-										},
+										if is_virtual
+											then Button {
+												size = "xs",
+												tone = "secondary",
+												tooltip = zeron.s("deck.fleet.synthesize_tooltip"),
+												on_click = function()
+													if synthesizing_caps[cap.chat_id] then
+														return
+													end
+													synthesizing_caps[cap.chat_id] = true
+													client.call("materialize_captain", { captain_id = cap.chat_id }):after(function(res: any)
+														synthesizing_caps[cap.chat_id] = nil
+														zeron.toast(zeron.s("toast.captain_synthesized"))
+														if type(res) == "table" and type(res.chat_id) == "string" and res.chat_id ~= "" then
+															open_chat_and_close(res.chat_id)
+														end
+													end, function()
+														synthesizing_caps[cap.chat_id] = nil
+													end)
+												end,
+												Icon { name = "chat-add", size = 11 },
+												zeron.s("deck.fleet.synthesize"),
+											}
+											else IconButton {
+												icon = "arrow-up-right",
+												size = "sm",
+												tone = "quiet",
+												label = zeron.s("deck.fleet.open_chat"),
+												on_click = function()
+													open_chat_and_close(cap.chat_id)
+												end,
+											},
 										IconButton {
 											icon = "pen",
 											size = "sm",
@@ -2772,7 +1558,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 									},
 								},
 
-								-- Header Row 2: Muted metadata `{harness} · {short_model} · {rel_time}` + optional schedule
+								-- Header Row 2: Muted metadata + optional schedule
 								if meta_line ~= "" or has_schedule
 									then ui.row {
 										w_full = true,
@@ -2799,7 +1585,6 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 									}
 									else nil,
 
-								-- Optional 1-line truncated mission if different from Captain name
 								if show_mission
 									then ui.text {
 										mission_preview,
@@ -2810,9 +1595,8 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 									}
 									else nil,
 
-								-- Vertical Collapsible Live Digest (`$zeron.window` sunken well, collapsed by default)
 								if cap_digest ~= ""
-									then build_collapsible_well(
+									then S.build_collapsible_well(
 										zeron.s("deck.fleet.digest_label"),
 										"$accent",
 										cap_digest,
@@ -2823,9 +1607,8 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 									)
 									else nil,
 
-								-- Vertical Collapsible Shared Rules (only if present)
 								if cap_rules ~= ""
-									then build_collapsible_well(
+									then S.build_collapsible_well(
 										zeron.s("deck.fleet.rules_label"),
 										"$text.secondary",
 										cap_rules,
@@ -2879,7 +1662,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			}
 		end
 
-		-- ── Chats Tab (Compact Solid Rows) ────────────────────────────────
+		-- ── Chats Tab ─────────────────────────────────────────────────────
 		local function build_chats(): Node
 			return ui.presence(function(): string
 				local s = client.state:get()
@@ -3040,7 +1823,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			end, { w_full = true })
 		end
 
-		-- ── Activity Tab (Compact Solid Timeline) ─────────────────────────
+		-- ── Activity Tab ──────────────────────────────────────────────────
 		local function build_activity(): Node
 			return ui.presence(function(): string
 				local s = client.state:get()
@@ -3175,731 +1958,6 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			end, { w_full = true })
 		end
 
-		-- ── Focus-Safe Inline Sub-Panel Shell (100% Solid, Zero Nested Dialogs) ──
-		local function build_subpanel_shell(
-			title: string | () -> string,
-			description: string,
-			footer_actions: Node,
-			body: Node,
-			title_icon: { name: string, color: string }?
-		): Node
-			return ui.column {
-				w_full = true,
-				bg = "$zeron.menu.solid",
-				rounded = "$radius.lg",
-				border = 1,
-				border_color = "$border.strong",
-				overflow = "hidden",
-
-				-- Header with clean `← Back`
-				ui.row {
-					w_full = true,
-					px = "$space.3",
-					py = "$space.2",
-					bg = "$zeron.menu.solid",
-					items = "center",
-					justify = "between",
-					gap = "$space.2",
-					ui.row {
-						grow = 1,
-						min_w = 0,
-						items = "center",
-						gap = "$space.2",
-						Button {
-							size = "xs",
-							tone = "ghost",
-							on_click = close_panel,
-							Icon { name = "arrow-left", size = 12 },
-							zeron.s("dialogs.back"),
-						},
-						if title_icon
-							then Icon { name = title_icon.name :: any, size = 14, color = title_icon.color }
-							else nil,
-						ui.column {
-							grow = 1,
-							min_w = 0,
-							gap = 0,
-							ui.text {
-								title,
-								weight = "$font.weight.semibold",
-								text_size = "$font.size.sm",
-								color = "$text.primary",
-								truncate = true,
-							},
-							ui.text {
-								description,
-								text_size = "$font.size.xs",
-								color = "$text.tertiary",
-								truncate = true,
-							},
-						},
-					},
-				},
-				divider(),
-
-				-- Form Body
-				ui.column {
-					w_full = true,
-					p = "$space.3",
-					gap = "$space.2",
-					bg = "$zeron.menu.solid",
-					body,
-				},
-				divider(),
-
-				-- Footer Actions
-				ui.row {
-					w_full = true,
-					px = "$space.3",
-					py = "$space.2",
-					bg = "$zeron.menu.solid",
-					justify = "end",
-					items = "center",
-					gap = "$space.2",
-					footer_actions,
-				},
-			}
-		end
-
-		local function build_subpanel(kind: string): Node
-			if kind == "edit" then
-				return build_subpanel_shell(
-					function(): string
-						return `Edit Captain · {ec_name:get()}`
-					end,
-					"Update mission, shared rules, live digest, and schedule.",
-					ui.row {
-						gap = "$space.2",
-						items = "center",
-						Button { tone = "ghost", size = "sm", on_click = close_panel, zeron.s("dialogs.cancel") },
-						Button {
-							tone = "primary",
-							size = "sm",
-							busy = ec_busy,
-							disabled = ec_busy,
-							on_click = submit_edit_captain,
-							zeron.s("dialogs.save"),
-						},
-					},
-					ui.column {
-						w_full = true,
-						gap = "$space.2",
-						ui.row {
-							w_full = true,
-							flex_wrap = true,
-							gap = "$space.2",
-							ui.column {
-								grow = 1,
-								basis = 0,
-								min_w = 180,
-								field_block("Captain Name", TextField { value = ec_name, size = "sm", w_full = true }),
-							},
-							ui.column {
-								grow = 2,
-								basis = 0,
-								min_w = 220,
-								field_block(
-									zeron.s("inspector.mission"),
-									TextField {
-										value = ec_mission,
-										placeholder = "What goal does this Captain own?",
-										size = "sm",
-										w_full = true,
-									}
-								),
-							},
-						},
-						field_block(
-							zeron.s("inspector.rules"),
-							solid_textarea_box(
-								TextArea {
-									value = ec_rules,
-									placeholder = "Prepended to every worker spawned under this Captain…",
-									rows = 2,
-									max_rows = 5,
-									size = "sm",
-									w_full = true,
-								}
-							)
-						),
-						field_block(
-							zeron.s("inspector.digest"),
-							solid_textarea_box(
-								TextArea {
-									value = ec_digest,
-									placeholder = "Current progress summary or working notes…",
-									rows = 3,
-									max_rows = 6,
-									size = "sm",
-									w_full = true,
-								}
-							)
-						),
-						ui.row {
-							w_full = true,
-							items = "center",
-							justify = "between",
-							p = "$space.2",
-							rounded = "$radius.md",
-							bg = "$zeron.window",
-							border = 1,
-							border_color = "$border.subtle",
-							ui.column {
-								grow = 1,
-								min_w = 0,
-								gap = 0,
-								ui.text {
-									"Auto-report to Captain",
-									text_size = "$font.size.xs",
-									weight = "$font.weight.medium",
-									color = "$text.primary",
-								},
-								ui.text {
-									"Send worker completion summaries back to this Captain chat.",
-									text_size = "$font.size.xs",
-									color = "$text.tertiary",
-									truncate = true,
-								},
-							},
-							Switch { value = ec_auto_report, label = "Auto-report" },
-						},
-						ui.row {
-							w_full = true,
-							flex_wrap = true,
-							gap = "$space.2",
-							ui.column {
-								w = 150,
-								shrink = 0,
-								field_block(
-									"Wake (mins, 0=off)",
-									TextField { value = ec_sched_mins, placeholder = "0 or e.g. 60", size = "sm", w_full = true }
-								),
-							},
-							ui.column {
-								grow = 1,
-								min_w = 200,
-								field_block(
-									"Scheduled Wake Prompt",
-									TextField {
-										value = ec_sched_prompt,
-										placeholder = "Check crew reports and update digest.",
-										size = "sm",
-										w_full = true,
-									}
-								),
-							},
-						},
-					}
-				)
-			elseif kind == "spawn" then
-				return build_subpanel_shell(
-					function(): string
-						return `Spawn Worker · {sw_captain_name:get()}`
-					end,
-					"Start a worker chat on any harness/model under this Captain.",
-					ui.row {
-						gap = "$space.2",
-						items = "center",
-						Button { tone = "ghost", size = "sm", on_click = close_panel, zeron.s("dialogs.cancel") },
-						Button {
-							tone = "primary",
-							size = "sm",
-							busy = sw_busy,
-							disabled = sw_busy,
-							on_click = submit_spawn_worker,
-							Icon { name = "action-play", size = 12 },
-							zeron.s("dialogs.spawn"),
-						},
-					},
-					ui.column {
-						w_full = true,
-						gap = "$space.2",
-						ui.row {
-							w_full = true,
-							flex_wrap = true,
-							gap = "$space.2",
-							ui.column {
-								grow = 1,
-								basis = 0,
-								min_w = 140,
-								field_block("Role", Select { value = sw_role, options = ROLES, size = "sm", w_full = true }),
-							},
-							ui.column {
-								grow = 1,
-								basis = 0,
-								min_w = 160,
-								field_block(
-									"Project",
-									Select {
-										value = sw_project,
-										options = function()
-											return client.project_options()
-										end,
-										size = "sm",
-										w_full = true,
-									}
-								),
-							},
-						},
-						ui.row {
-							w_full = true,
-							flex_wrap = true,
-							gap = "$space.2",
-							ui.column {
-								grow = 1,
-								basis = 0,
-								min_w = 145,
-								field_block(
-									"Harness",
-									Select {
-										value = sw_harness,
-										options = function()
-											return client.harness_options(true)
-										end,
-										size = "sm",
-										w_full = true,
-										on_change = function()
-											sw_model:set("")
-										end,
-									}
-								),
-							},
-							ui.column {
-								grow = 2,
-								basis = 0,
-								min_w = 200,
-								field_block("Model", model_dropdown(sw_model, sw_harness, sw_custom_harness)),
-							},
-						},
-						TextField {
-							value = sw_custom_harness,
-							placeholder = "Optional custom harness ID (e.g. acp.gemini, hermes, pi)",
-							size = "sm",
-							w_full = true,
-						},
-						field_block(
-							"Task & Prompt",
-							ui.column {
-								w_full = true,
-								gap = "$space.1",
-								TextField {
-									value = sw_task,
-									placeholder = "Short title shown in Crew list",
-									size = "sm",
-									w_full = true,
-								},
-								build_attachment_prompt_box({
-									text_state = sw_prompt,
-									placeholder = "Clear instructions for this worker…",
-									rows = 3,
-									max_rows = 6,
-									min_height = 68,
-									attachments = spawn_attachments,
-									hovering = sw_att_hover,
-									path_open = sw_att_open,
-									path_text = sw_att_path,
-								}),
-							}
-						),
-						ui.row {
-							w_full = true,
-							items = "center",
-							justify = "between",
-							p = "$space.2",
-							rounded = "$radius.md",
-							bg = "$zeron.window",
-							border = 1,
-							border_color = "$border.subtle",
-							ui.column {
-								grow = 1,
-								min_w = 0,
-								gap = 0,
-								ui.text {
-									"Auto-handoff on completion",
-									text_size = "$font.size.xs",
-									weight = "$font.weight.medium",
-									color = "$text.primary",
-								},
-								ui.text {
-									"Automatically spawn a follow-up reviewer when finished.",
-									text_size = "$font.size.xs",
-									color = "$text.tertiary",
-									truncate = true,
-								},
-							},
-							Switch { value = sw_enable_handoff, label = "Enable handoff" },
-						},
-						ui.show(function(): boolean
-							return sw_enable_handoff:get()
-						end, ui.column {
-							w_full = true,
-							p = "$space.2",
-							gap = "$space.2",
-							rounded = "$radius.md",
-							bg = "$zeron.window",
-							border = 1,
-							border_color = "$border.subtle",
-							ui.row {
-								w_full = true,
-								gap = "$space.2",
-								ui.column {
-									grow = 1,
-									basis = 0,
-									Select { value = sw_handoff_role, options = ROLES, size = "sm", w_full = true },
-								},
-								ui.column {
-									grow = 1,
-									basis = 0,
-									Select {
-										value = sw_handoff_harness,
-										options = function()
-											return client.harness_options(true)
-										end,
-										size = "sm",
-										w_full = true,
-									},
-								},
-							},
-							TextArea {
-								value = sw_handoff_prompt,
-								rows = 2,
-								max_rows = 5,
-								size = "sm",
-								w_full = true,
-							},
-						}),
-					}
-				)
-			elseif kind == "attach" then
-				return build_subpanel_shell(
-					"Attach Chat as Worker",
-					"Link an existing Zeron chat under a Captain to track its turns.",
-					ui.row {
-						gap = "$space.2",
-						items = "center",
-						Button { tone = "ghost", size = "sm", on_click = close_panel, zeron.s("dialogs.cancel") },
-						Button {
-							tone = "primary",
-							size = "sm",
-							busy = at_busy,
-							disabled = at_busy,
-							on_click = submit_attach,
-							Icon { name = "git-branch", size = 12 },
-							zeron.s("dialogs.attach"),
-						},
-					},
-					ui.column {
-						w_full = true,
-						gap = "$space.2",
-						ui.row {
-							w_full = true,
-							flex_wrap = true,
-							gap = "$space.2",
-							ui.column {
-								grow = 1,
-								basis = 0,
-								min_w = 180,
-								field_block(
-									"Parent Captain",
-									Select {
-										value = at_captain_id,
-										options = function()
-											return captain_picker_options(false)
-										end,
-										size = "sm",
-										w_full = true,
-									}
-								),
-							},
-							ui.column {
-								grow = 1,
-								basis = 0,
-								min_w = 180,
-								field_block(
-									"Chat Session",
-									Select {
-										value = at_chat_id,
-										options = function()
-											return unassigned_chat_options()
-										end,
-										size = "sm",
-										w_full = true,
-										on_change = function(next_id: string)
-											local title = client.session_title(next_id)
-											at_chat_title:set(title)
-											at_task:set(title)
-										end,
-									}
-								),
-							},
-						},
-						ui.row {
-							w_full = true,
-							flex_wrap = true,
-							gap = "$space.2",
-							ui.column {
-								w = 160,
-								shrink = 0,
-								field_block("Worker Role", Select { value = at_role, options = ROLES, size = "sm", w_full = true }),
-							},
-							ui.column {
-								grow = 1,
-								min_w = 180,
-								field_block("Task Label", TextField { value = at_task, size = "sm", w_full = true }),
-							},
-						},
-					}
-				)
-			elseif kind == "steer" then
-				return build_subpanel_shell(
-					function(): string
-						return `{zeron.s("dialogs.steer_title")} · {st_worker_title:get()}`
-					end,
-					zeron.s("dialogs.steer_desc"),
-					ui.row {
-						gap = "$space.2",
-						items = "center",
-						Button { tone = "ghost", size = "sm", on_click = close_panel, zeron.s("dialogs.cancel") },
-						Button {
-							tone = "secondary",
-							size = "sm",
-							busy = st_busy,
-							disabled = st_busy,
-							on_click = function()
-								submit_steer("queue")
-							end,
-							zeron.s("dialogs.queue"),
-						},
-						Button {
-							tone = "primary",
-							size = "sm",
-							busy = st_busy,
-							disabled = st_busy,
-							on_click = function()
-								submit_steer("steer")
-							end,
-							Icon { name = "chat-round-line", size = 12 },
-							zeron.s("dialogs.steer_now"),
-						},
-					},
-					ui.column {
-						w_full = true,
-						gap = "$space.2",
-						ui.row {
-							w_full = true,
-							px = "$space.2",
-							py = "$space.2",
-							rounded = "$radius.md",
-							bg = "$zeron.window",
-							border = 1,
-							border_color = "$border.subtle",
-							items = "center",
-							justify = "between",
-							gap = "$space.2",
-							ui.row {
-								grow = 1,
-								min_w = 0,
-								items = "center",
-								gap = "$space.2",
-								ui.row {
-									shrink = 0,
-									h = 16,
-									px = "$space.1",
-									rounded = "$radius.sm",
-									bg = "$zeron.primary.bg",
-									color = "$zeron.primary.text",
-									items = "center",
-									ui.text {
-										function(): string
-											return st_worker_role:get()
-										end,
-										color = "$zeron.primary.text",
-										text_size = "$font.size.xs",
-										weight = "$font.weight.medium",
-									},
-								},
-								ui.text {
-									function(): string
-										return `Crew of {st_captain_name:get()}`
-									end,
-									grow = 1,
-									min_w = 0,
-									truncate = true,
-									text_size = "$font.size.xs",
-									color = "$text.secondary",
-								},
-							},
-							Badge.Badge {
-								function(): string
-									return compact_status_label(st_status:get())
-								end,
-								tone = "neutral",
-								size = "sm",
-							},
-						},
-						field_block(
-							"Message",
-							build_attachment_prompt_box({
-								text_state = st_text,
-								placeholder = zeron.s("inspector.steer_placeholder"),
-								rows = 3,
-								max_rows = 6,
-								min_height = 76,
-								attachments = steer_attachments,
-								hovering = st_att_hover,
-								path_open = st_att_open,
-								path_text = st_att_path,
-							})
-						),
-					}
-				)
-			elseif kind == "clear_all" then
-				return build_subpanel_shell(
-					zeron.s("dialogs.clear_all_title"),
-					zeron.s("dialogs.clear_all_desc"),
-					ui.row {
-						gap = "$space.2",
-						items = "center",
-						Button { tone = "ghost", size = "sm", on_click = close_panel, zeron.s("dialogs.cancel") },
-						Button {
-							tone = "danger",
-							size = "sm",
-							busy = clear_all_busy,
-							disabled = clear_all_busy,
-							on_click = submit_clear_all,
-							Icon { name = "trash-bin-minimalistic", size = 12 },
-							zeron.s("dialogs.clear_all_confirm"),
-						},
-					},
-					ui.column {
-						w_full = true,
-						gap = "$space.2",
-						ui.row {
-							w_full = true,
-							p = "$space.2",
-							rounded = "$radius.md",
-							bg = "$zeron.window",
-							border = 1,
-							border_color = "$border.subtle",
-							items = "center",
-							gap = "$space.2",
-							Icon { name = "users-group-rounded", size = 14, color = "$danger" },
-							ui.text {
-								function(): string
-									return zeron.s("dialogs.clear_all_counts", {
-										captains = captain_count(),
-										workers = worker_count(),
-										events = event_count(),
-									})
-								end,
-								grow = 1,
-								min_w = 0,
-								text_size = "$font.size.xs",
-								weight = "$font.weight.semibold",
-								color = "$text.primary",
-								tabular = true,
-								wrap = true,
-							},
-						},
-						ui.row {
-							w_full = true,
-							items = "center",
-							justify = "between",
-							p = "$space.2",
-							rounded = "$radius.md",
-							bg = "$zeron.window",
-							border = 1,
-							border_color = "$border.subtle",
-							gap = "$space.2",
-							ui.column {
-								grow = 1,
-								min_w = 0,
-								gap = 0,
-								ui.text {
-									zeron.s("dialogs.clear_all_events_label"),
-									text_size = "$font.size.xs",
-									weight = "$font.weight.medium",
-									color = "$text.primary",
-								},
-								ui.text {
-									zeron.s("dialogs.clear_all_events_hint"),
-									text_size = "$font.size.xs",
-									color = "$text.tertiary",
-									truncate = true,
-								},
-							},
-							Switch { value = clear_events_opt, label = zeron.s("dialogs.clear_all_events_label") },
-						},
-						ui.column {
-							w_full = true,
-							p = "$space.3",
-							rounded = "$radius.md",
-							bg = "$zeron.window",
-							border = 1,
-							border_color = "$warning",
-							ui.text {
-								zeron.s("dialogs.clear_all_note"),
-								text_size = "$font.size.xs",
-								color = "$text.secondary",
-								wrap = true,
-							},
-						},
-					},
-					{ name = "trash-bin-minimalistic", color = "$danger" }
-				)
-			end
-
-			-- kind == "delete"
-			return build_subpanel_shell(
-				zeron.s("dialogs.delete_title"),
-				zeron.s("dialogs.delete_desc"),
-				ui.row {
-					gap = "$space.2",
-					items = "center",
-					Button { tone = "ghost", size = "sm", on_click = close_panel, zeron.s("dialogs.cancel") },
-					Button {
-						tone = "danger",
-						size = "sm",
-						busy = del_busy,
-						disabled = del_busy,
-						on_click = submit_delete_captain,
-						Icon { name = "trash-bin-minimalistic", size = 12 },
-						zeron.s("dialogs.delete_confirm"),
-					},
-				},
-				ui.column {
-					w_full = true,
-					p = "$space.3",
-					gap = "$space.2",
-					rounded = "$radius.md",
-					bg = "$zeron.window",
-					border = 1,
-					border_color = "$warning",
-					ui.text {
-						function(): string
-							return `Remove "{del_name:get()}" from Captain Deck?`
-						end,
-						text_size = "$font.size.sm",
-						weight = "$font.weight.semibold",
-						color = "$text.primary",
-						wrap = true,
-					},
-					ui.text {
-						function(): string
-							local n = del_crew_count:get()
-							if n > 0 then
-								return `This will demote the Captain and detach {n} worker chat(s). Your underlying Zeron chat histories will NOT be deleted.`
-							end
-							return "This will demote the Captain from orchestration tracking. Your underlying Zeron chat history will NOT be deleted."
-						end,
-						text_size = "$font.size.xs",
-						color = "$text.secondary",
-						wrap = true,
-					},
-				}
-			)
-		end
-
 		-- ── Compact Tab Pill Helper ───────────────────────────────────────
 		local function tab_pill(id: string, label: string, icon_name: string?, count_fn: (() -> number)?): Node
 			return ui.presence(function(): string
@@ -3958,6 +2016,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			bg = "$popover.bg",
 			overflow = "hidden",
 			selectable = true,
+			on_key = handle_key_event,
 
 			-- 1. Minimalist Single-Row Header
 			ui.row {
@@ -3970,7 +2029,6 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 				items = "center",
 				gap = "$space.2",
 
-				-- Left: Icon + Title + Compact Muted Count + Conditional Amber Needs You Pill
 				ui.row {
 					grow = 1,
 					min_w = 0,
@@ -3986,7 +2044,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 					},
 					ui.presence(function(): string
 						local s = client.state:get()
-						local n_att = #collect_attention_items()
+						local n_att = #S.collect_attention_items()
 						return `hdr:{s and s.rev or 0}:{n_att}`
 					end, function(): Node
 						local s = client.state:peek() or {}
@@ -3997,7 +2055,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 						for _ in (s.workers or {}) do
 							n_workers += 1
 						end
-						local n_att = #collect_attention_items()
+						local n_att = #S.collect_attention_items()
 						local cap_word = if n_caps == 1
 							then zeron.s("deck.stats.captain_singular")
 							else zeron.s("deck.stats.captains")
@@ -4025,7 +2083,6 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 					end),
 				},
 
-				-- Right: Quiet Refresh + Draft indicator pill + Clean Quiet Close
 				ui.row {
 					shrink = 0,
 					items = "center",
@@ -4073,7 +2130,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 			},
 			divider(),
 
-			-- 2. Compact 4-Tab Bar (Fleet | Launch | Chats | Activity) — hidden during inline sub-panels
+			-- 2. Compact 4-Tab Bar (Fleet | Launch | Chats | Activity)
 			ui.show(function(): boolean
 				return active_panel:get() == "none"
 			end, ui.column {
@@ -4127,7 +2184,7 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 					py = "$space.2",
 					gap = "$space.2",
 
-					-- Service warning callout (100% solid, only when service_err is non-empty)
+					-- Service warning callout
 					ui.show(function(): boolean
 						local err = client.service_err:get()
 						return type(err) == "string" and err ~= ""
@@ -4185,11 +2242,95 @@ return function(zeron: any, client: any): (props: DeckProps) -> Node
 						return "tab:" .. active_tab:get()
 					end, function(key: string): Node
 						if string.sub(key, 1, 6) == "panel:" then
-							return build_subpanel(string.sub(key, 7))
+							return build_subpanel(string.sub(key, 7), {
+								close_panel = close_panel,
+								on_key_prompt = handle_key_event,
+								captain_count = captain_count,
+								worker_count = worker_count,
+								event_count = event_count,
+								ec_name = ec_name,
+								ec_mission = ec_mission,
+								ec_rules = ec_rules,
+								ec_digest = ec_digest,
+								ec_auto_report = ec_auto_report,
+								ec_sched_mins = ec_sched_mins,
+								ec_sched_prompt = ec_sched_prompt,
+								ec_busy = ec_busy,
+								submit_edit_captain = submit_edit_captain,
+								sw_captain_name = sw_captain_name,
+								sw_role = sw_role,
+								sw_task = sw_task,
+								sw_prompt = sw_prompt,
+								sw_harness = sw_harness,
+								sw_custom_harness = sw_custom_harness,
+								sw_model = sw_model,
+								sw_effort = sw_effort,
+								sw_project = sw_project,
+								sw_enable_handoff = sw_enable_handoff,
+								sw_handoff_role = sw_handoff_role,
+								sw_handoff_harness = sw_handoff_harness,
+								sw_handoff_prompt = sw_handoff_prompt,
+								sw_busy = sw_busy,
+								spawn_attachments = spawn_attachments,
+								sw_att_hover = sw_att_hover,
+								sw_att_open = sw_att_open,
+								sw_att_path = sw_att_path,
+								submit_spawn_worker = submit_spawn_worker,
+								at_chat_id = at_chat_id,
+								at_chat_title = at_chat_title,
+								at_captain_id = at_captain_id,
+								at_role = at_role,
+								at_task = at_task,
+								at_busy = at_busy,
+								submit_attach = submit_attach,
+								st_worker_title = st_worker_title,
+								st_worker_role = st_worker_role,
+								st_captain_name = st_captain_name,
+								st_status = st_status,
+								st_text = st_text,
+								st_busy = st_busy,
+								steer_attachments = steer_attachments,
+								st_att_hover = st_att_hover,
+								st_att_open = st_att_open,
+								st_att_path = st_att_path,
+								submit_steer = submit_steer,
+								del_name = del_name,
+								del_crew_count = del_crew_count,
+								del_busy = del_busy,
+								submit_delete_captain = submit_delete_captain,
+								clear_events_opt = clear_events_opt,
+								clear_all_busy = clear_all_busy,
+								submit_clear_all = submit_clear_all,
+							})
 						end
 						local tab = string.sub(key, 5)
 						if tab == "launch" then
-							return build_launch()
+							return build_launch({
+								wf_preset = wf_preset,
+								wf_captain_id = wf_captain_id,
+								wf_captain_name = wf_captain_name,
+								wf_project = wf_project,
+								wf_primary_harness = wf_primary_harness,
+								wf_primary_custom = wf_primary_custom,
+								wf_primary_model = wf_primary_model,
+								wf_primary_effort = wf_primary_effort,
+								wf_secondary_harness = wf_secondary_harness,
+								wf_secondary_custom = wf_secondary_custom,
+								wf_secondary_model = wf_secondary_model,
+								wf_secondary_effort = wf_secondary_effort,
+								wf_task = wf_task,
+								wf_subtasks = wf_subtasks,
+								wf_rules = wf_rules,
+								wf_auto_report = wf_auto_report,
+								wf_options_open = wf_options_open,
+								wf_busy = wf_busy,
+								launch_attachments = launch_attachments,
+								launch_att_hover = launch_att_hover,
+								launch_att_open = launch_att_open,
+								launch_att_path = launch_att_path,
+								submit_composer = submit_composer,
+								on_key_prompt = handle_key_event,
+							})
 						elseif tab == "chats" then
 							return build_chats()
 						elseif tab == "activity" then

@@ -53,25 +53,6 @@ local function clip_text(s: string, max_len: number): string
 	return trim(string.sub(s, 1, max_len - 1)) .. "…"
 end
 
-local function fallback_short_model(harness: string?, model: string?): string
-	local m = trim(model)
-	if m == "" then
-		return ""
-	end
-	local h = string.lower(trim(harness))
-	if h ~= "" then
-		local low = string.lower(m)
-		local slash_prefix = h .. "/"
-		local colon_prefix = h .. ":"
-		if string.sub(low, 1, #slash_prefix) == slash_prefix then
-			m = string.sub(m, #slash_prefix + 1)
-		elseif string.sub(low, 1, #colon_prefix) == colon_prefix then
-			m = string.sub(m, #colon_prefix + 1)
-		end
-	end
-	return trim(m)
-end
-
 local function field_block(label: string, control: Node): Node
 	return ui.column {
 		w_full = true,
@@ -95,32 +76,6 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 		end
 	end
 
-	local function short_model(harness: string?, model: string?): string
-		if type(client.short_model) == "function" then
-			local ok, res = pcall(client.short_model, harness, model)
-			if ok and type(res) == "string" then
-				return trim(res)
-			end
-		end
-		return fallback_short_model(harness, model)
-	end
-
-	local function format_harness_model(harness: string?, model: string?): string
-		local h = trim(harness)
-		local m = short_model(h, model)
-		if h ~= "" and m ~= "" then
-			if string.lower(h) == string.lower(m) then
-				return h
-			end
-			return `{h} · {m}`
-		elseif m ~= "" then
-			return m
-		elseif h ~= "" then
-			return h
-		end
-		return ""
-	end
-
 	local function safe_status_kind(status: string?): any
 		if type(client.status_kind) == "function" then
 			return client.status_kind(status)
@@ -128,189 +83,51 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 		return "waiting"
 	end
 
-	local function handle_permission_decision(chat_id: string, decision: string, request: any?)
-		local function fallback_open()
-			if type(chat_id) == "string" and chat_id ~= "" then
-				pcall(zeron.open, { session = chat_id })
-			end
-			zeron.toast("Opened chat to respond")
-		end
-		if type(chat_id) ~= "string" or chat_id == "" then
-			return
-		end
-		if type(client.answer_input) ~= "function" then
-			fallback_open()
-			return
-		end
-		local ok, p = pcall(client.answer_input, chat_id, decision, nil, request)
-		if not ok or p == nil then
-			fallback_open()
-			return
-		end
-		local ok_toast = if decision == "allow" then "Approved" else "Denied"
-		if type(p) == "table" and type(p.after) == "function" then
-			p:after(function(res: any)
-				if type(res) == "table" and res.ok == true then
-					zeron.toast(ok_toast)
-				else
-					fallback_open()
-				end
-			end, function()
-				fallback_open()
-			end)
-		elseif type(p) == "table" and p.ok == true then
-			zeron.toast(ok_toast)
-		else
-			fallback_open()
-		end
-	end
-
-	local function collect_attention_items(cid: string, cap: any, crew: { any }): { any }
-		local awaiting_list: { any } = {}
-		local needs_list: { any } = {}
-		local seen: { [string]: boolean } = {}
-
-		local function push_item(entry: any)
-			if type(entry) ~= "table" then
-				return
-			end
-			local kind = entry.kind
-			if kind ~= "awaiting_input" and kind ~= "needs_you" then
-				return
-			end
-			local chat_id = if type(entry.chat_id) == "string" then entry.chat_id else ""
-			local eid = tostring(entry.id or chat_id)
-			local key = if kind == "awaiting_input" then `awaiting_input:{chat_id}` else `needs_you:{eid}`
-			if seen[key] then
-				return
-			end
-			seen[key] = true
-			if kind == "awaiting_input" then
-				table.insert(awaiting_list, entry)
-			else
-				table.insert(needs_list, entry)
-			end
-		end
-
-		if type(client.attention_items) == "function" then
-			local ok, raw_items = pcall(client.attention_items, cid)
-			if ok and type(raw_items) == "table" then
-				for _, item in raw_items do
-					if type(item) == "table" then
-						local item_cap = if type(item.captain_id) == "string" then item.captain_id else ""
-						if cid == "" or item_cap == "" or item_cap == cid then
-							if item.kind == "awaiting_input" then
-								push_item(item)
-							elseif item.kind == "needs_you" or item.kind == "escalation" then
-								push_item({
-									kind = "needs_you",
-									id = item.item_id or item.id,
-									captain_id = if item_cap ~= "" then item_cap else cid,
-									captain_name = item.captain_name,
-									chat_id = item.chat_id or cid,
-									role = item.role or "captain",
-									title = item.title or "Needs decision",
-									detail = item.detail or "",
-								})
-							elseif (item.kind == "worker" or item.kind == "captain_status") and item.status == "awaiting_input" then
-								push_item({
-									kind = "awaiting_input",
-									id = item.id,
-									captain_id = if item_cap ~= "" then item_cap else cid,
-									captain_name = item.captain_name,
-									chat_id = item.chat_id,
-									role = item.role or "worker",
-									title = item.title or item.role or "worker",
-									detail = item.detail or "",
-									request = item.request,
-								})
-							end
-						end
-					end
-				end
-			end
-		end
-
-		local cap_name = if cap and type(cap.name) == "string" and trim(cap.name) ~= "" then trim(cap.name) else "Captain"
-		if cap and cap.status == "awaiting_input" then
-			local pi = if type(cap.pending_input) == "table" then cap.pending_input else nil
-			push_item({
-				kind = "awaiting_input",
-				id = `input:{cid}`,
-				captain_id = cid,
-				captain_name = cap_name,
-				chat_id = cid,
-				role = "Captain",
-				title = if pi and trim(pi.title) ~= "" then trim(pi.title) else cap_name,
-				detail = trim(if pi and trim(pi.detail) ~= "" then pi.detail else cap.mission),
-				request = if pi then pi.request else nil,
-			})
-		end
-		for _, member in crew do
-			if type(member) == "table" and member.status == "awaiting_input" then
-				local pi = if type(member.pending_input) == "table" then member.pending_input else nil
-				local m_role = if type(member.role) == "string" and trim(member.role) ~= "" then trim(member.role) else "worker"
-				local m_detail = trim(if pi then pi.detail else nil)
-				if m_detail == "" then
-					m_detail = trim(member.task)
-				end
-				push_item({
-					kind = "awaiting_input",
-					id = `input:{member.chat_id}`,
-					captain_id = cid,
-					captain_name = cap_name,
-					chat_id = member.chat_id,
-					role = m_role,
-					title = if pi and trim(pi.title) ~= "" then trim(pi.title) else (member.task or m_role),
-					detail = m_detail,
-					request = if pi then pi.request else nil,
-				})
-			end
-		end
-		if cap and type(cap.needs_you) == "table" then
-			for _, item in cap.needs_you do
-				if type(item) == "table" and not item.resolved then
-					push_item({
-						kind = "needs_you",
-						id = item.id,
-						captain_id = cid,
-						captain_name = cap_name,
-						chat_id = item.worker_chat or cid,
-						role = "captain",
-						title = item.title or "Needs decision",
-						detail = item.detail or "",
-					})
-				end
-			end
-		end
-
-		local out: { any } = {}
-		for _, item in awaiting_list do
-			table.insert(out, item)
-		end
-		for _, item in needs_list do
-			table.insert(out, item)
-		end
-		return out
-	end
-
 	return ui.component(function(props: { tab: any }): Node
+		local redirected_cids = ui.use_state({} :: { [string]: string })
+
 		local function current_captain_id(): string
 			local d = if props and props.tab and type(props.tab.data) == "table" then props.tab.data else {}
-			return if type(d.captain_id) == "string" then d.captain_id else ""
+			local raw_cid = if type(d.captain_id) == "string" then d.captain_id else ""
+			if raw_cid ~= "" and client.captain_of(raw_cid) == nil then
+				local map = redirected_cids:get()
+				if type(map) == "table" and type(map[raw_cid]) == "string" and map[raw_cid] ~= "" then
+					return map[raw_cid]
+				end
+			end
+			return raw_cid
 		end
 
 		-- Collapsible digest state (collapsed by default; keyed by captain_id so switching resets cleanly)
 		local digest_expanded_cid = ui.use_state(nil :: string?)
+		local synthesizing = ui.use_state(false)
 
 		-- Quick + Worker form state (hidden by default)
 		local show_spawn = ui.use_state(false)
 		local sp_role = ui.use_state("builder")
 		local sp_harness = ui.use_state("")
 		local sp_model = ui.use_state("")
+		local sp_effort = ui.use_state("")
 		local sp_task = ui.use_state("")
 		local sp_prompt = ui.use_state("")
 		local spawning = ui.use_state(false)
+
+		ui.effect(function()
+			local opts = client.efforts_for(sp_harness:get(), sp_model:get())
+			local cur = sp_effort:peek()
+			if cur ~= "" then
+				local valid = false
+				for _, o in opts do
+					if o.value == cur then
+						valid = true
+						break
+					end
+				end
+				if not valid then
+					sp_effort:set("")
+				end
+			end
+		end)
 
 		-- Inline worker Steer/Queue state
 		local steer_target = ui.use_state(nil :: string?)
@@ -343,6 +160,7 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 				prompt = prompt,
 				harness = clean_h,
 				model = trim(sp_model:peek()),
+				effort = trim(sp_effort:peek()),
 			}):after(function()
 				spawning:set(false)
 				sp_task:set("")
@@ -390,8 +208,7 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 						return `missing:{cid}`
 					end
 					local s = client.state:get()
-					local crew = client.crew_of(cid) or {}
-					local attn = collect_attention_items(cid, cap, crew)
+					local attn = client.collect_attention_items(cid, cid)
 					local attn_sig: { string } = {}
 					for _, item in attn do
 						table.insert(attn_sig, `{item.kind}:{tostring(item.id or "")}:{item.chat_id or ""}`)
@@ -431,13 +248,14 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 
 					local crew = client.crew_of(cid) or {}
 					local sum = client.crew_summary(cid) or { total = 0, running = 0, attention = 0, completed = 0 }
-					local attn_items = collect_attention_items(cid, cap, crew)
+					local attn_items = client.collect_attention_items(cid, cid)
 
 					local cap_name = trim(cap.name)
 					if cap_name == "" then
 						cap_name = "Captain"
 					end
-					local cap_meta = format_harness_model(cap.harness, cap.model)
+					local is_virtual = cap.virtual == true
+					local cap_meta = client.format_harness_model(cap.harness, cap.model)
 					local cap_mission = trim(cap.mission)
 					local show_mission = cap_mission ~= "" and string.lower(cap_mission) ~= string.lower(cap_name)
 					local cap_digest = trim(cap.digest)
@@ -491,15 +309,53 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 										Icon { name = "plus", size = 12 },
 										"Worker",
 									},
-									IconButton {
-										icon = "arrow-up-right",
-										size = "sm",
-										tone = "quiet",
-										label = "Open Captain chat",
-										on_click = function()
-											pcall(zeron.open, { session = cid })
-										end,
-									},
+									if is_virtual
+										then Button {
+											size = "xs",
+											tone = "secondary",
+											busy = synthesizing,
+											tooltip = "Synthesize virtual Captain into a live Captain chat",
+											on_click = function()
+												synthesizing:set(true)
+												client.call("materialize_captain", { captain_id = cid }):after(function(res: any)
+													synthesizing:set(false)
+													local new_cid = if type(res) == "table" and type(res.chat_id) == "string" and res.chat_id ~= ""
+														then res.chat_id
+														else nil
+													if new_cid then
+														local prev = redirected_cids:peek()
+														local next_map: { [string]: string } = {}
+														if type(prev) == "table" then
+															for k, v in prev do
+																next_map[k] = v
+															end
+														end
+														next_map[cid] = new_cid
+														redirected_cids:set(next_map)
+														client.focus_chat:set(new_cid)
+														pcall(zeron.open, { session = new_cid })
+														local ok_p, panel = pcall(zeron.context, "panel")
+														client.open_inspector(if ok_p then panel else nil, new_cid)
+														ui.after(90, function()
+															client.open_inspector(nil, new_cid)
+														end)
+													end
+													zeron.toast("Captain synthesized")
+												end, function()
+													synthesizing:set(false)
+												end)
+											end,
+											"Synthesize",
+										}
+										else IconButton {
+											icon = "arrow-up-right",
+											size = "sm",
+											tone = "quiet",
+											label = "Open Captain chat",
+											on_click = function()
+												pcall(zeron.open, { session = cid })
+											end,
+										},
 									IconButton {
 										icon = "users-group-rounded",
 										size = "sm",
@@ -511,13 +367,16 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 								},
 							},
 
-							-- Row 2: Captain accent badge, Crew count, Muted harness · short_model
+							-- Row 2: Captain accent badge, Virtual badge (if virtual), Crew count, Muted harness · short_model
 							ui.row {
 								w_full = true,
 								flex_wrap = true,
 								items = "center",
 								gap = "$space.1",
 								Badge.Badge { "Captain", tone = "accent", size = "sm" },
+								if is_virtual
+									then Badge.Badge { "Virtual · 0 tok", tone = "info", size = "sm" }
+									else nil,
 								Badge.Badge {
 									`{sum.total} crew`,
 									tone = "neutral",
@@ -680,7 +539,7 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 												size = "xs",
 												tone = "primary",
 												on_click = function()
-													handle_permission_decision(item_chat, "allow", item_req)
+													client.handle_permission_decision(item_chat, "allow", item_req)
 												end,
 												"Allow",
 											},
@@ -688,7 +547,7 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 												size = "xs",
 												tone = "ghost",
 												on_click = function()
-													handle_permission_decision(item_chat, "deny", item_req)
+													client.handle_permission_decision(item_chat, "deny", item_req)
 												end,
 												"Deny",
 											},
@@ -804,6 +663,9 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 								search = "Search models…",
 								width = 240,
 								label = "Model",
+								on_choose = function()
+									sp_effort:set("")
+								end,
 							}
 						else
 							model_control = Select {
@@ -813,6 +675,9 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 								end,
 								size = "sm",
 								w_full = true,
+								on_change = function()
+									sp_effort:set("")
+								end,
 							}
 						end
 
@@ -866,10 +731,22 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 										w_full = true,
 										on_change = function()
 											sp_model:set("")
+											sp_effort:set("")
 										end,
 									}
 								),
 								field_block("Model", model_control),
+								field_block(
+									"Effort",
+									Select {
+										value = sp_effort,
+										options = function()
+											return client.efforts_for(sp_harness:get(), sp_model:get())
+										end,
+										size = "sm",
+										w_full = true,
+									}
+								),
 								field_block(
 									"Task",
 									TextField {
@@ -967,7 +844,7 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 							if w_role == "" then
 								w_role = "worker"
 							end
-							local w_model = short_model(w.harness, w.model)
+							local w_model = client.short_model(w.harness, w.model)
 							local w_agent = if w_model ~= "" then w_model else trim(w.harness)
 							local w_status = trim(w.status)
 							if w_status == "" then
@@ -1020,6 +897,31 @@ return function(zeron: any, client: any): (props: { tab: any }) -> Node
 											shrink = 0,
 											items = "center",
 											gap = 2,
+											if w_status == "running" and w_cid ~= ""
+												then Button {
+													size = "xs",
+													tone = "ghost",
+													tooltip = "Stop running worker",
+													on_click = function()
+														client.call("stop_worker", { worker_chat = w_cid }):after(function()
+															zeron.toast("Worker stopped")
+														end, function() end)
+													end,
+													"Stop",
+												}
+												elseif (w_status == "errored" or w_status == "limited") and w_cid ~= ""
+												then Button {
+													size = "xs",
+													tone = "secondary",
+													tooltip = "Retry worker",
+													on_click = function()
+														client.call("retry_worker", { worker_chat = w_cid }):after(function()
+															zeron.toast("Retrying worker")
+														end, function() end)
+													end,
+													"Retry",
+												}
+												else nil,
 											IconButton {
 												icon = "chat-round-line",
 												size = "sm",

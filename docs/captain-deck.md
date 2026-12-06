@@ -61,7 +61,7 @@ Pilih salah satu cara berikut:
 1. Salin link rilis berikut:
 
    ```text
-   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.2.2
+   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.3.0
    ```
 
 2. Buka Zeron → **Settings** (ikon gerigi) → **Plugins** → klik **Install…**.
@@ -71,10 +71,10 @@ Pilih salah satu cara berikut:
 
 ### Cara 2 — Lewat File `.zeron-plugin`
 
-1. Buka [halaman rilis Captain Deck v1.2.2](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.2.2).
-2. Di bagian **Assets**, unduh `captain-deck-1.2.2.zeron-plugin` *(jangan diekstrak)*.
+1. Buka [halaman rilis Captain Deck v1.3.0](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v1.3.0).
+2. Di bagian **Assets**, unduh `captain-deck-1.3.0.zeron-plugin` *(jangan diekstrak)*.
 3. Buka Zeron → **Settings** → **Plugins** → klik **Install…** → klik **Choose file…**.
-4. Pilih file `captain-deck-1.2.2.zeron-plugin`.
+4. Pilih file `captain-deck-1.3.0.zeron-plugin`.
 5. Klik **Allow** / **Izinkan**, lalu ketik **`/captain`** di composer atau tekan `Ctrl+Shift+O` (`Cmd+Shift+O`).
 
 ### Cara 3 — Langsung dari Repository GitHub *(Butuh Git)*
@@ -92,6 +92,19 @@ Pilih salah satu cara berikut:
 ---
 
 ## Riwayat Pembaruan (Changelog)
+
+### v1.3.0
+- **Extreme Token Savings Engine:**
+  - **Batch / Barrier Auto-Report:** Menggabungkan laporan worker paralel yang selesai menjadi **1 pesan `[Captain Deck · Crew Report (N)]`** ke Captain (1 turn LLM penuh alih-alih N turn), dilengkapi batas tunggu 45 detik dan flush cepat 1.5 detik begitu semua worker selesai.
+  - **Zero-Token Virtual Workflow Captain & `Synthesize`:** Workflow `Build → Review`, `Parallel Swarm`, dan `Compare 2 Agents` tanpa Captain existing kini membuat **Virtual Captain (`0 tok`)** tanpa membakar turn awal "menunggu" — hasil worker masuk langsung ke Live Digest, dan tombol **Synthesize** baru membuat chat Captain nyata (Turn 1 langsung sintesis penuh) hanya saat kamu butuhkan.
+  - **Compact Worker Prompts & Slim Tool Schema:** Opsi `compact_prompts` (default aktif) menambahkan aturan ringkas `<=120 words` ke worker; `captain_status` kini default `include_replies = false`; seluruh deskripsi 6 tool dipadatkan dan `captain_spawn_worker` mendukung batch `workers[]` (hingga 8 worker dalam 1 tool call).
+  - **Anti Double-Turn Attachment & Smart Wake:** Follow-up `deliver_attachments` kini hanya dikirim untuk file gambar memakai `mode = "steer"` terlebih dahulu; *Scheduled Wake* hanya membangunkan Captain bila ada aktivitas baru sejak wake terakhir.
+- **Ultra-Fast UX, Effort Picker & Modular Deck:**
+  - **Sticky Defaults + Auto-Project + Quick Presets:** Pilihan terakhir Project, Harness, Model, dan Effort otomatis diingat lintas sesi; project otomatis mengikuti chat aktif; simpan hingga 4 **Quick Presets** 1-klik.
+  - **Reasoning Effort Picker:** Pemilih `Effort` kini tersedia langsung di tab `Launch`, sub-panel `Spawn Worker`, dan `Crew Inspector`.
+  - **Keyboard & 1-Liner Slash Commands:** Dukungan `/captain review|swarm|compare|new|fleet ` (termasuk membawa teks prompt sebelumnya ke Launch), `Ctrl+Enter` untuk langsung Launch/Spawn/Steer, dan `Esc` untuk menutup panel/Deck.
+  - **Worker `Stop` / `Retry` & Modular Refactor:** Tambah tombol cepat `Stop` dan `Retry` pada worker di Fleet & Inspector; memecah `deck.luau` monolitik ke `deck_shared.luau`, `deck_launch.luau`, dan `deck_panels.luau`.
+- **Perbaikan Bug & Efisiensi Runtime:** Menghapus double `M.refresh()` pada setiap RPC, men-throttle `prune_ghost_chats` ke 30 detik, mengganti polling layout 200ms menjadi event-driven + 1s saat Deck terbuka saja, memparalelkan `probe_harnesses`, mencegah chat merangkap Captain+Worker di `attach_worker`, menambah guard worker anti sub-spawn, deduplikasi error 5 detik, dan membuat `Compare 2 Agents` read-only patch-only agar tidak bentrok file.
 
 ### v1.2.2
 - **Fix Inline Rename Chat di Sidebar:** Mengembalikan penempatan badge sidebar ke `after` `.session-title` (`Badges.SidebarBadge`) dan menghapus `replace` pada `.session-title` (serta izin `ui.change`), sehingga kolom rename inline bawaan Zeron (via klik kanan → **Rename** maupun *double-click*), tombol **Enter**/**Escape**, dan ikon project tetap berfungsi normal di semua baris chat sementara badge Captain/Worker tetap tampil.
@@ -126,6 +139,8 @@ Pilih salah satu cara berikut:
 | Pengaturan | Default | Fungsi |
 | --- | --- | --- |
 | **Auto-report to Captain** | Aktif | Otomatis mengirim ringkasan laporan worker ke chat Captain saat turn selesai atau error. |
+| **Batch auto-reports** | Aktif | Menggabungkan laporan beberapa worker yang selesai berdekatan menjadi satu laporan gabungan ke Captain agar hemat token. |
+| **Compact worker outputs** | Aktif | Menambahkan aturan ringkas `<=120 words` (`Result, Files, Verification, Blockers`) ke prompt worker untuk menghemat token. |
 | **Attention notifications** | Aktif | Mengirim notifikasi Zeron saat worker menunggu input/approval, error, atau Captain menandai *Needs You*. |
 | **Preferred reviewer harness** | Auto | Dropdown pilihan harness default untuk **Cross-Harness Review** (`Auto`, `Antigravity`, `Claude Code`, `Codex`, `OpenCode`, `Pi`, `Hermes`). |
 | **Show sidebar badges** | Aktif | Menampilkan badge `Captain` / `↳ role` di samping judul chat di sidebar. |

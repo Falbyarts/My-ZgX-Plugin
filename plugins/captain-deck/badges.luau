@@ -80,6 +80,21 @@ return function(zeron: any, client: any): any
 	end
 
 	local function matches_captain_slash(text: string): boolean
+		local sub = string.match(text, "^/captain%s+([%w_%-]*)$")
+			or string.match(text, "%s/captain%s+([%w_%-]*)$")
+			or string.match(text, "^/deck%s+([%w_%-]*)$")
+			or string.match(text, "%s/deck%s+([%w_%-]*)$")
+		if sub ~= nil then
+			local ls = string.lower(sub)
+			if ls == "" then
+				return true
+			end
+			return string.find("review", ls, 1, true) == 1
+				or string.find("swarm", ls, 1, true) == 1
+				or string.find("compare", ls, 1, true) == 1
+				or string.find("new", ls, 1, true) == 1
+				or string.find("fleet", ls, 1, true) == 1
+		end
 		local q = string.match(text, "^/([%w_%-]*)$") or string.match(text, "%s/([%w_%-]*)$")
 		if q == nil then
 			return false
@@ -93,12 +108,24 @@ return function(zeron: any, client: any): any
 			or string.find("deck", lq, 1, true) ~= nil
 	end
 
-	local function strip_trailing_slash(text: string): string
-		local cleaned = string.gsub(text, "^/[%w_%-]*$", "")
+	local function strip_trailing_slash(text: string): (string, string?)
+		local sub = string.match(text, "^%s*/captain%s+([%w_%-]*)$")
+			or string.match(text, "^%s*/deck%s+([%w_%-]*)$")
+		if sub ~= nil then
+			return "", sub
+		end
+		local pre, sub2 = string.match(text, "^(.-)%s+/captain%s+([%w_%-]*)$")
+		if pre == nil then
+			pre, sub2 = string.match(text, "^(.-)%s+/deck%s+([%w_%-]*)$")
+		end
+		if pre ~= nil then
+			return trim(pre), sub2
+		end
+		local cleaned = string.gsub(text, "^%s*/[%w_%-]*$", "")
 		if cleaned == text then
 			cleaned = string.gsub(text, "%s+/[%w_%-]*$", "")
 		end
-		return (string.gsub(cleaned, "%s+$", ""))
+		return trim(cleaned), nil
 	end
 
 	local function worker_status_label(status: string?): string
@@ -116,214 +143,6 @@ return function(zeron: any, client: any): any
 		return "idle"
 	end
 
-	local function handle_permission_decision(chat_id: string, decision: string, request: any?)
-		local function fallback_open()
-			if type(chat_id) == "string" and chat_id ~= "" then
-				pcall(zeron.open, { session = chat_id })
-			end
-			zeron.toast("Opened chat to respond")
-		end
-		if type(chat_id) ~= "string" or chat_id == "" then
-			return
-		end
-		if type(client.answer_input) ~= "function" then
-			fallback_open()
-			return
-		end
-		local ok, p = pcall(client.answer_input, chat_id, decision, nil, request)
-		if not ok or p == nil then
-			fallback_open()
-			return
-		end
-		local ok_toast = if decision == "allow" then "Approved" else "Denied"
-		if type(p) == "table" and type(p.after) == "function" then
-			p:after(function(res: any)
-				if type(res) == "table" and res.ok == true then
-					zeron.toast(ok_toast)
-				else
-					fallback_open()
-				end
-			end, function()
-				fallback_open()
-			end)
-		elseif type(p) == "table" and p.ok == true then
-			zeron.toast(ok_toast)
-		else
-			fallback_open()
-		end
-	end
-
-	local function collect_attention_items(target_captain_id: string, current_sid: string): { any }
-		local awaiting_list: { any } = {}
-		local needs_list: { any } = {}
-		local seen: { [string]: boolean } = {}
-
-		local function push_item(entry: any)
-			if type(entry) ~= "table" then
-				return
-			end
-			local kind = entry.kind
-			if kind ~= "awaiting_input" and kind ~= "needs_you" then
-				return
-			end
-			local cid = if type(entry.chat_id) == "string" then entry.chat_id else ""
-			local eid = tostring(entry.id or cid)
-			local key = if kind == "awaiting_input" then `awaiting_input:{cid}` else `needs_you:{eid}`
-			if seen[key] then
-				return
-			end
-			seen[key] = true
-			if kind == "awaiting_input" then
-				table.insert(awaiting_list, entry)
-			else
-				table.insert(needs_list, entry)
-			end
-		end
-
-		-- Prefer unified client.attention_items(target_captain_id) when available.
-		if type(client.attention_items) == "function" then
-			local ok, raw_items = pcall(client.attention_items, target_captain_id)
-			if ok and type(raw_items) == "table" then
-				for _, item in raw_items do
-					if type(item) == "table" then
-						local item_cap = if type(item.captain_id) == "string" then item.captain_id else ""
-						if target_captain_id == "" or item_cap == "" or item_cap == target_captain_id then
-							if item.kind == "awaiting_input" then
-								push_item(item)
-							elseif item.kind == "needs_you" or item.kind == "escalation" then
-								push_item({
-									kind = "needs_you",
-									id = item.item_id or item.id,
-									captain_id = if item_cap ~= "" then item_cap else target_captain_id,
-									captain_name = item.captain_name,
-									chat_id = item.chat_id or target_captain_id,
-									role = item.role or "captain",
-									title = item.title or "Needs decision",
-									detail = item.detail or "",
-								})
-							elseif (item.kind == "worker" or item.kind == "captain_status") and item.status == "awaiting_input" then
-								push_item({
-									kind = "awaiting_input",
-									id = item.id,
-									captain_id = if item_cap ~= "" then item_cap else target_captain_id,
-									captain_name = item.captain_name,
-									chat_id = item.chat_id,
-									role = item.role or "worker",
-									title = item.title or item.role or "worker",
-									detail = item.detail or "",
-									request = item.request,
-								})
-							end
-						end
-					end
-				end
-			end
-		end
-
-		-- Safe fallback directly against cap / crew if needed.
-		local cap = if target_captain_id ~= "" then client.captain_of(target_captain_id) else nil
-		local crew = if target_captain_id ~= "" then (client.crew_of(target_captain_id) or {}) else {}
-		if cap then
-			local cap_name = if type(cap.name) == "string" and cap.name ~= "" then cap.name else "Captain"
-			if cap.status == "awaiting_input" then
-				local pi = if type(cap.pending_input) == "table" then cap.pending_input else nil
-				push_item({
-					kind = "awaiting_input",
-					id = `input:{target_captain_id}`,
-					captain_id = target_captain_id,
-					captain_name = cap_name,
-					chat_id = target_captain_id,
-					role = "Captain",
-					title = if pi and trim(pi.title) ~= "" then trim(pi.title) else cap_name,
-					detail = collapse_line(if pi and trim(pi.detail) ~= "" then pi.detail else cap.mission),
-					request = if pi then pi.request else nil,
-				})
-			end
-			for _, member in crew do
-				if type(member) == "table" and member.status == "awaiting_input" then
-					local pi = if type(member.pending_input) == "table" then member.pending_input else nil
-					local m_role = if type(member.role) == "string" and member.role ~= "" then member.role else "worker"
-					local m_detail = collapse_line(if pi then pi.detail else nil)
-					if m_detail == "" then
-						m_detail = collapse_line(member.task)
-					end
-					push_item({
-						kind = "awaiting_input",
-						id = `input:{member.chat_id}`,
-						captain_id = target_captain_id,
-						captain_name = cap_name,
-						chat_id = member.chat_id,
-						role = m_role,
-						title = if pi and trim(pi.title) ~= "" then trim(pi.title) else (member.task or m_role),
-						detail = m_detail,
-						request = if pi then pi.request else nil,
-					})
-				end
-			end
-			if type(cap.needs_you) == "table" then
-				for _, item in cap.needs_you do
-					if type(item) == "table" and not item.resolved then
-						push_item({
-							kind = "needs_you",
-							id = item.id,
-							captain_id = target_captain_id,
-							captain_name = cap_name,
-							chat_id = item.worker_chat or target_captain_id,
-							role = "captain",
-							title = item.title or "Needs decision",
-							detail = item.detail or "",
-						})
-					end
-				end
-			end
-		end
-
-		-- If viewing a Worker chat whose own status is awaiting_input, ensure it is present and first.
-		local cur_w = if current_sid ~= "" then client.worker_of(current_sid) else nil
-		if cur_w and cur_w.status == "awaiting_input" then
-			local pi = if type(cur_w.pending_input) == "table" then cur_w.pending_input else nil
-			local w_role = if type(cur_w.role) == "string" and cur_w.role ~= "" then cur_w.role else "worker"
-			local w_detail = collapse_line(if pi then pi.detail else nil)
-			if w_detail == "" then
-				w_detail = collapse_line(cur_w.task)
-			end
-			push_item({
-				kind = "awaiting_input",
-				id = `input:{current_sid}`,
-				captain_id = target_captain_id,
-				captain_name = if cap and type(cap.name) == "string" then cap.name else "Captain",
-				chat_id = current_sid,
-				role = w_role,
-				title = if pi and trim(pi.title) ~= "" then trim(pi.title) else (cur_w.task or w_role),
-				detail = w_detail,
-				request = if pi then pi.request else nil,
-			})
-		end
-
-		local out: { any } = {}
-		for _, item in awaiting_list do
-			table.insert(out, item)
-		end
-		for _, item in needs_list do
-			table.insert(out, item)
-		end
-
-		-- Promote the currently open worker's awaiting_input item to index 1.
-		if current_sid ~= "" and cur_w ~= nil then
-			for i, item in out do
-				if item.kind == "awaiting_input" and item.chat_id == current_sid then
-					if i > 1 then
-						table.remove(out, i)
-						table.insert(out, 1, item)
-					end
-					break
-				end
-			end
-		end
-
-		return out
-	end
-
 	M.SidebarBadge = ui.component(function(props: { session_id: string, panel: any? }): Node
 		local sid = props.session_id
 		local panel = props.panel
@@ -335,20 +154,24 @@ return function(zeron: any, client: any): any
 			if show_sidebar:get() == false then
 				return ""
 			end
-			local cap = client.captain_of(sid)
-			if cap then
-				local sum = client.crew_summary(sid) or { total = 0, running = 0, attention = 0 }
-				return `cap:{sum.total or 0}:{sum.running or 0}:{sum.attention or 0}`
+			local s = client.state:get()
+			if type(s) ~= "table" then
+				return ""
 			end
-			local w = client.worker_of(sid)
-			if w then
-				local parent = if type(w.captain_id) == "string" and w.captain_id ~= ""
-					then client.captain_of(w.captain_id)
+			local cap = if type(s.captains) == "table" then s.captains[sid] else nil
+			if cap == nil then
+				local w = if type(s.workers) == "table" then s.workers[sid] else nil
+				if w == nil then
+					return ""
+				end
+				local parent = if type(w.captain_id) == "string" and w.captain_id ~= "" and type(s.captains) == "table"
+					then s.captains[w.captain_id]
 					else nil
 				local pname = if parent and type(parent.name) == "string" then parent.name else ""
 				return `w:{w.role or "worker"}:{w.status or "idle"}:{collapse_line(w.task)}:{pname}`
 			end
-			return ""
+			local sum = client.crew_summary(sid) or { total = 0, running = 0, attention = 0 }
+			return `cap:{sum.total or 0}:{sum.running or 0}:{sum.attention or 0}`
 		end
 
 		return ui.presence(kind_key, function(key: string): Node
@@ -528,9 +351,25 @@ return function(zeron: any, client: any): any
 				focus_on_press = false,
 				cursor = "pointer",
 				on_click = function()
-					local cleaned = strip_trailing_slash(draft_text())
+					local cleaned, sub = strip_trailing_slash(draft_text())
 					pcall(zeron.compose, cleaned, { replace = true })
-					client.open_deck()
+					local ls = if type(sub) == "string" then string.lower(sub) else ""
+					local task_arg = if cleaned ~= "" then cleaned else nil
+					if ls == "review" then
+						client.open_deck_with({ tab = "launch", preset = "build_review", task = task_arg })
+					elseif ls == "swarm" then
+						client.open_deck_with({ tab = "launch", preset = "fanout", task = task_arg })
+					elseif ls == "compare" then
+						client.open_deck_with({ tab = "launch", preset = "compare", task = task_arg })
+					elseif ls == "new" then
+						client.open_deck_with({ tab = "launch", preset = "captain", task = task_arg })
+					elseif ls == "fleet" then
+						client.open_deck_with({ tab = "fleet" })
+					elseif task_arg ~= nil then
+						client.open_deck_with({ tab = "launch", task = task_arg })
+					else
+						client.open_deck()
+					end
 				end,
 				ui.row {
 					w = 18,
@@ -551,7 +390,7 @@ return function(zeron: any, client: any): any
 					color = "$text.primary",
 				},
 				ui.text {
-					"Captain Deck: open multi-agent orchestration deck",
+					"Captain Deck · /captain review · swarm · compare",
 					grow = 1,
 					min_w = 0,
 					truncate = true,
@@ -631,7 +470,7 @@ return function(zeron: any, client: any): any
 			if cap then
 				local sum = client.crew_summary(sid) or { total = 0, running = 0, attention = 0, errored = 0 }
 				local crew = client.crew_of(sid) or {}
-				local attn_items = collect_attention_items(sid, sid)
+				local attn_items = client.collect_attention_items(sid, sid)
 				local err_msg, err_chat = first_captain_error(cap, crew, sid)
 				local running_sig: { string } = {}
 				for _, w in crew do
@@ -646,7 +485,7 @@ return function(zeron: any, client: any): any
 				local target_cap_id = if type(w.captain_id) == "string" and w.captain_id ~= "" then w.captain_id else sid
 				local parent = if w.captain_id then client.captain_of(w.captain_id) else nil
 				local parent_name = if parent and type(parent.name) == "string" then parent.name else ""
-				local attn_items = collect_attention_items(target_cap_id, sid)
+				local attn_items = client.collect_attention_items(target_cap_id, sid)
 				return `w:{mode_tag}:{sid}:{w.role or "worker"}:{w.status or "idle"}:{w.captain_id or ""}:{parent_name}:{collapse_line(w.last_error)}:{attention_signature(attn_items)}`
 			end
 			return ""
@@ -692,7 +531,7 @@ return function(zeron: any, client: any): any
 				target_captain_id = sid
 				is_running = running > 0 or cap.status == "running"
 
-				attn_items = collect_attention_items(sid, sid)
+				attn_items = client.collect_attention_items(sid, sid)
 				has_attention = #attn_items > 0 or (sum.awaiting or 0) > 0 or cap.status == "awaiting_input"
 
 				err_msg, err_chat = first_captain_error(cap, crew, sid)
@@ -736,7 +575,7 @@ return function(zeron: any, client: any): any
 				local status_lbl = worker_status_label(w.status)
 				muted_status = if parent_name then `· {parent_name} · {status_lbl}` else `· {status_lbl}`
 
-				attn_items = collect_attention_items(target_captain_id, sid)
+				attn_items = client.collect_attention_items(target_captain_id, sid)
 				has_attention = #attn_items > 0 or w.status == "awaiting_input"
 
 				if w.status == "errored" or w.status == "limited" then
@@ -945,7 +784,7 @@ return function(zeron: any, client: any): any
 										tone = "primary",
 										size = "xs",
 										on_click = function()
-											handle_permission_decision(item_chat, "allow", item_req)
+											client.handle_permission_decision(item_chat, "allow", item_req)
 										end,
 										"Allow",
 									},
@@ -953,7 +792,7 @@ return function(zeron: any, client: any): any
 										tone = "ghost",
 										size = "xs",
 										on_click = function()
-											handle_permission_decision(item_chat, "deny", item_req)
+											client.handle_permission_decision(item_chat, "deny", item_req)
 										end,
 										"Deny",
 									},

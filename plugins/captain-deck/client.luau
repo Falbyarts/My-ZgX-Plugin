@@ -21,6 +21,7 @@ return function(zeron: any): any
 	local focus_chat = ui.state("captain-deck.focus.v1", nil :: string?)
 	local deck_open = ui.state("captain_deck.open", false)
 	local deck_dirty = ui.state("captain_deck.dirty", false)
+	local launch_intent = ui.state("captain_deck.launch_intent", nil :: any)
 	local strip_dismissed = ui.state("captain_deck.strip_dismissed", {} :: { [string]: boolean })
 	local strip_height = ui.state("captain_deck.strip_h", 0)
 
@@ -31,6 +32,7 @@ return function(zeron: any): any
 	M.focus_chat = focus_chat
 	M.deck_open = deck_open
 	M.deck_dirty = deck_dirty
+	M.launch_intent = launch_intent
 	M.strip_dismissed = strip_dismissed
 	M.strip_height = strip_height
 
@@ -46,6 +48,25 @@ return function(zeron: any): any
 
 	function M.open_deck()
 		deck_open:set(true)
+	end
+
+	function M.open_deck_with(opts: { tab: string?, preset: string?, task: string? }?)
+		if type(opts) == "table" then
+			launch_intent:set({
+				tab = opts.tab,
+				preset = opts.preset,
+				task = opts.task,
+			})
+		end
+		deck_open:set(true)
+	end
+
+	function M.consume_launch_intent(): any?
+		local cur = launch_intent:peek()
+		if cur ~= nil then
+			launch_intent:set(nil)
+		end
+		return cur
 	end
 
 	function M.close_deck()
@@ -111,12 +132,22 @@ return function(zeron: any): any
 
 	local svc = zeron.service()
 	local pruning = false
+	local last_prune_at = 0
+	local pending_decisions: { [string]: number } = {}
 
 	local function trim(s: any): string
 		if type(s) ~= "string" then
 			return ""
 		end
 		return (string.gsub(s, "^%s*(.-)%s*$", "%1"))
+	end
+
+	local function collapse_line(s: any): string
+		local t = trim(s)
+		if t == "" then
+			return ""
+		end
+		return trim((string.gsub(t, "%s+", " ")))
 	end
 
 	local function non_empty(s: any): string?
@@ -145,14 +176,34 @@ return function(zeron: any): any
 		if m == "" then
 			return ""
 		end
-		local h = trim(harness)
+		local h = string.lower(trim(harness))
 		if h ~= "" then
-			local prefix = string.lower(h) .. "/"
-			if string.sub(string.lower(m), 1, #prefix) == prefix then
-				return string.sub(m, #prefix + 1)
+			local low = string.lower(m)
+			local slash_prefix = h .. "/"
+			local colon_prefix = h .. ":"
+			if string.sub(low, 1, #slash_prefix) == slash_prefix then
+				m = string.sub(m, #slash_prefix + 1)
+			elseif string.sub(low, 1, #colon_prefix) == colon_prefix then
+				m = string.sub(m, #colon_prefix + 1)
 			end
 		end
-		return m
+		return trim(m)
+	end
+
+	function M.format_harness_model(harness: string?, model: string?): string
+		local h = trim(harness)
+		local m = M.short_model(h, model)
+		if h ~= "" and m ~= "" then
+			if string.lower(h) == string.lower(m) then
+				return h
+			end
+			return `{h} · {m}`
+		elseif m ~= "" then
+			return m
+		elseif h ~= "" then
+			return h
+		end
+		return ""
 	end
 
 	function M.default_target(): { device: string?, fallback_project: string? }
@@ -297,20 +348,32 @@ return function(zeron: any): any
 			return
 		end
 		local now = os.time()
+		last_prune_at = now
 		local has_ghost = false
 		for cid, cap in (s.captains or {}) do
-			local age = now - (tonumber(cap.created_at) or 0)
-			if not valid_ids[cid] and age >= 15 then
-				has_ghost = true
-				break
+			if type(cap) == "table" and cap.virtual ~= true then
+				local age = now - (tonumber(cap.created_at) or 0)
+				if not valid_ids[cid] and age >= 15 then
+					has_ghost = true
+					break
+				end
 			end
 		end
 		if not has_ghost then
 			for wid, w in (s.workers or {}) do
-				local age = now - (tonumber(w.created_at) or 0)
-				if (not valid_ids[wid] and age >= 15) or (w.captain_id and not valid_ids[w.captain_id] and not (s.captains and s.captains[w.captain_id])) then
-					has_ghost = true
-					break
+				if type(w) == "table" then
+					local age = now - (tonumber(w.created_at) or 0)
+					local cap_id = if type(w.captain_id) == "string" then w.captain_id else ""
+					local parent_cap = if cap_id ~= "" and type(s.captains) == "table" then s.captains[cap_id] else nil
+					local parent_virtual = type(parent_cap) == "table" and parent_cap.virtual == true
+					local parent_orphaned = cap_id ~= ""
+						and not parent_virtual
+						and not valid_ids[cap_id]
+						and type(parent_cap) ~= "table"
+					if (not valid_ids[wid] and age >= 15) or parent_orphaned then
+						has_ghost = true
+						break
+					end
 				end
 			end
 		end
@@ -343,9 +406,13 @@ return function(zeron: any): any
 		if type(next_state) == "table" then
 			state:set(next_state)
 			service_err:set(nil)
-			ui.after(120, function()
-				M.prune_ghost_chats(true)
-			end)
+			local now = os.time()
+			if now - last_prune_at >= 30 then
+				last_prune_at = now
+				ui.after(120, function()
+					M.prune_ghost_chats(true)
+				end)
+			end
 		end
 	end
 
@@ -379,6 +446,8 @@ return function(zeron: any): any
 			default_auto_report = s.default_auto_report ~= false,
 			notify_on_attention = s.notify_on_attention ~= false,
 			default_reviewer_harness = M.sanitize_harness(s.default_reviewer_harness),
+			batch_auto_report = s.batch_auto_report ~= false,
+			compact_prompts = s.compact_prompts ~= false,
 		})
 		if p and type(p.after) == "function" then
 			p:after(nil, function() end)
@@ -444,13 +513,22 @@ return function(zeron: any): any
 			end
 		end
 
+		local cur_state = state:peek()
+		local rev_before = if type(cur_state) == "table" then (tonumber(cur_state.rev) or 0) else 0
+
 		local p = svc:call(method, call_args, { timeout = 120 })
 		if p and type(p.after) == "function" then
 			p:after(function(res: any)
 				settled = "ok"
 				settled_val = res
 				service_err:set(nil)
-				M.refresh()
+				ui.after(450, function()
+					local now_state = state:peek()
+					local rev_now = if type(now_state) == "table" then (tonumber(now_state.rev) or 0) else 0
+					if rev_now == rev_before then
+						M.refresh()
+					end
+				end)
 				for _, fn in ok_handlers do
 					local ok, why = pcall(fn, res)
 					if not ok then
@@ -477,6 +555,54 @@ return function(zeron: any): any
 			answers = answers,
 			request = request,
 		})
+	end
+
+	function M.handle_permission_decision(chat_id: string, decision: string, request: any?, on_fallback_open: ((string) -> ())?)
+		if type(chat_id) ~= "string" or chat_id == "" then
+			return
+		end
+		local function fallback_open()
+			if type(on_fallback_open) == "function" then
+				pcall(on_fallback_open, chat_id)
+			else
+				pcall(zeron.open, { session = chat_id })
+				zeron.toast("Opened chat to respond")
+			end
+		end
+		local guard_key = `{chat_id}:{tostring(request or "")}`
+		local now = os.clock()
+		local active_at = pending_decisions[guard_key]
+		if active_at ~= nil and (now - active_at) < 15 then
+			return
+		end
+		pending_decisions[guard_key] = now
+
+		local ok_toast = if decision == "allow" then "Approved" else "Denied"
+		local ok, p = pcall(M.answer_input, chat_id, decision, nil, request)
+		if not ok or p == nil then
+			pending_decisions[guard_key] = nil
+			fallback_open()
+			return
+		end
+		if type(p) == "table" and type(p.after) == "function" then
+			p:after(function(res: any)
+				pending_decisions[guard_key] = nil
+				if type(res) == "table" and res.ok == true then
+					zeron.toast(ok_toast)
+				else
+					fallback_open()
+				end
+			end, function()
+				pending_decisions[guard_key] = nil
+				fallback_open()
+			end)
+		elseif type(p) == "table" and p.ok == true then
+			pending_decisions[guard_key] = nil
+			zeron.toast(ok_toast)
+		else
+			pending_decisions[guard_key] = nil
+			fallback_open()
+		end
 	end
 
 	-- Fast O(1) lookup helpers for sidebar/header badges.
@@ -680,6 +806,136 @@ return function(zeron: any): any
 		return out
 	end
 
+	function M.collect_attention_items(captain_id: string?, current_sid: string?): { any }
+		local target_cid = if type(captain_id) == "string" then trim(captain_id) else ""
+		local cur_sid = if type(current_sid) == "string" then trim(current_sid) else ""
+
+		local awaiting_list: { any } = {}
+		local needs_list: { any } = {}
+		local seen: { [string]: boolean } = {}
+
+		local function push_item(entry: any)
+			if type(entry) ~= "table" then
+				return
+			end
+			local kind = entry.kind
+			if kind ~= "awaiting_input" and kind ~= "needs_you" then
+				return
+			end
+			local cid = if type(entry.chat_id) == "string" then entry.chat_id else ""
+			local eid = tostring(entry.id or entry.item_id or cid)
+			local key = if kind == "awaiting_input" then `awaiting_input:{cid}` else `needs_you:{eid}`
+			if seen[key] then
+				return
+			end
+			seen[key] = true
+			if kind == "awaiting_input" then
+				table.insert(awaiting_list, entry)
+			else
+				table.insert(needs_list, entry)
+			end
+		end
+
+		local raw_items = if target_cid ~= ""
+			then M.attention_items(target_cid)
+			else M.all_attention_items()
+
+		for _, item in raw_items do
+			if type(item) == "table" then
+				local item_cap = if type(item.captain_id) == "string" then item.captain_id else ""
+				if target_cid == "" or item_cap == "" or item_cap == target_cid then
+					if item.kind == "awaiting_input" then
+						push_item(item)
+					elseif item.kind == "needs_you" or item.kind == "escalation" then
+						push_item({
+							kind = "needs_you",
+							id = item.item_id or item.id,
+							item_id = item.item_id or item.id,
+							captain_id = if item_cap ~= "" then item_cap else target_cid,
+							captain_name = item.captain_name,
+							chat_id = item.chat_id or (if item_cap ~= "" then item_cap else target_cid),
+							role = item.role or "Captain",
+							harness = item.harness,
+							status = "awaiting_input",
+							title = non_empty(item.title) or "Needs decision",
+							detail = trim(item.detail or ""),
+							at = tonumber(item.at) or 0,
+						})
+					elseif (item.kind == "worker" or item.kind == "captain_status") and item.status == "awaiting_input" then
+						push_item({
+							kind = "awaiting_input",
+							id = item.id,
+							captain_id = if item_cap ~= "" then item_cap else target_cid,
+							captain_name = item.captain_name,
+							chat_id = item.chat_id,
+							role = item.role or "worker",
+							harness = item.harness,
+							status = "awaiting_input",
+							title = non_empty(item.title) or non_empty(item.role) or "worker",
+							detail = trim(item.detail or ""),
+							request = item.request,
+							at = tonumber(item.at) or 0,
+						})
+					end
+				end
+			end
+		end
+
+		if cur_sid ~= "" then
+			local cur_w = M.worker_of(cur_sid)
+			if cur_w and cur_w.status == "awaiting_input" then
+				local w_cap_id = if type(cur_w.captain_id) == "string" and cur_w.captain_id ~= ""
+					then cur_w.captain_id
+					else target_cid
+				if target_cid == "" or w_cap_id == target_cid then
+					local cap = if w_cap_id ~= "" then M.captain_of(w_cap_id) else nil
+					local pi = if type(cur_w.pending_input) == "table" then cur_w.pending_input else nil
+					local w_role = non_empty(cur_w.role) or "worker"
+					local w_detail = collapse_line(if pi then pi.detail else nil)
+					if w_detail == "" then
+						w_detail = collapse_line(cur_w.task)
+					end
+					push_item({
+						kind = "awaiting_input",
+						id = `input:{cur_sid}`,
+						captain_id = w_cap_id,
+						captain_name = if cap and non_empty(cap.name) then non_empty(cap.name) else "Captain",
+						chat_id = cur_sid,
+						role = w_role,
+						harness = cur_w.harness,
+						status = "awaiting_input",
+						title = if pi and non_empty(pi.title) then non_empty(pi.title) else (non_empty(cur_w.task) or w_role),
+						detail = w_detail,
+						request = if pi then pi.request else nil,
+						at = (if pi then tonumber(pi.at) else nil) or tonumber(cur_w.updated_at) or 0,
+					})
+				end
+			end
+		end
+
+		local out: { any } = {}
+		for _, item in awaiting_list do
+			table.insert(out, item)
+		end
+		for _, item in needs_list do
+			table.insert(out, item)
+		end
+
+		if cur_sid ~= "" then
+			for i, item in out do
+				if item.kind == "awaiting_input" and item.chat_id == cur_sid then
+					if i > 1 then
+						table.remove(out, i)
+						table.insert(out, 1, item)
+					end
+					break
+				end
+			end
+		end
+
+		return out
+	end
+
 	function M.harness_options(include_auto: boolean?): { any }
 		local opts: { any } = {}
 		if include_auto then
@@ -749,6 +1005,50 @@ return function(zeron: any): any
 						hint = hint,
 						mark = if type(m.mark) == "string" and m.mark ~= "" then m.mark else nil,
 					})
+				end
+				break
+			end
+		end
+		return opts
+	end
+
+	function M.efforts_for(harness_id: string?, model_id: string?): { { value: string, label: string } }
+		local opts: { { value: string, label: string } } = {
+			{ value = "", label = "Auto" },
+		}
+		local hid = M.sanitize_harness(harness_id)
+		local mid = trim(model_id)
+		if hid == "" or mid == "" then
+			return opts
+		end
+		local seen: { [string]: boolean } = {}
+		for _, h in harnesses:get() do
+			if type(h) == "table" and M.sanitize_harness(h.id) == hid then
+				for _, m in (h.models or {}) do
+					if type(m) == "table" and trim(m.id) == mid then
+						local efforts = if type(m.efforts) == "table" then m.efforts else {}
+						for _, e in efforts do
+							local val = ""
+							local lbl = ""
+							if type(e) == "string" then
+								val = trim(e)
+								if val ~= "" then
+									lbl = string.upper(string.sub(val, 1, 1)) .. string.sub(val, 2)
+								end
+							elseif type(e) == "table" then
+								val = trim(e.value or e.id)
+								lbl = trim(e.label)
+								if lbl == "" and val ~= "" then
+									lbl = string.upper(string.sub(val, 1, 1)) .. string.sub(val, 2)
+								end
+							end
+							if val ~= "" and not seen[val] then
+								seen[val] = true
+								table.insert(opts, { value = val, label = lbl })
+							end
+						end
+						break
+					end
 				end
 				break
 			end
