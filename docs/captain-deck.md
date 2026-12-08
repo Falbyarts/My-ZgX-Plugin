@@ -2,7 +2,7 @@
 
 **Captain Deck v2** adalah plugin orkestrasi multi-agent native untuk **Zeron** dengan satu prinsip: **satu Captain untuk satu misi**. Kamu tidak perlu mengawasi setiap langkah — Captain (agent AI) yang mengatur crew dan memutuskan setiap permintaan input worker. Kamu hanya memantau lewat strip di atas composer dan **Crew Inspector**, dan mendapat notifikasi untuk setiap keputusan Captain.
 
-V2 adalah penyederhanaan besar-besaran dari v1: **tanpa Floating Deck, tanpa lampiran file/gambar, tanpa menu klik-kanan, tanpa preset Compare/New, tanpa virtual Captain/Synthesize, tanpa penghemat-token otomatis**. Semua bekerja lokal di Zeron, tanpa CLI eksternal tanpa kirim data keluar.
+V2 adalah penyederhanaan besar-besaran dari v1: **tanpa Floating Deck, tanpa lampiran file/gambar, tanpa menu klik-kanan, tanpa preset Compare/New, tanpa virtual Captain/Synthesize**, sambil **tetap mempertahankan Mode Hemat Token** (penggabungan laporan worker paralel / batch auto-report, instruksi & cuplikan ringkas, anti-double-turn, serta `include_replies=false`). Semua bekerja lokal di Zeron, tanpa CLI eksternal tanpa kirim data keluar.
 
 Harness yang didukung v2: **OpenCode, Claude Code, Pi, Antigravity**.
 
@@ -10,30 +10,31 @@ Harness yang didukung v2: **OpenCode, Claude Code, Pi, Antigravity**.
 
 ## Cara kerja singkat
 
-1. Captains dibuat otomatis saat kamu menjalankan misi **Build → Review** atau **Parallel Swarm**, atau dengan mempromosikan chat melalui tool `captain_promote`.
+1. Misi dapat dimulai langsung dari tombol **Mulai Misi Baru** atau **Jadikan chat ini Captain** di **Crew Inspector** (`/captain` atau `Ctrl+Shift+O`), atau dengan meminta agent memanggil tool `captain_promote` & `captain_spawn_worker`.
 2. Captain mempromosikan/membuat worker lewat 6 tool `captain_*` dan mengirim instruksi (`queue`) atau koreksi (`steer`).
-3. Saat worker selesai, laporannya dikirim langsung ke chat Captain. Captain menulis ringkasan di **Live Digest**.
-4. Saat worker butuh keputusan, Captain Deck mengirim pertanyaan ke chat Captain. Captain menjawab lewat `captain_update_digest { decision = { chat_id, answer } }`; kamu mendapat notifikasi.
-5. Saat Captain selesai, statusnya menjadi **done** dan tetap terlihat — tidak diarsipkan atau dihapus otomatis.
+3. Saat worker paralel selesai, laporannya digabungkan secara otomatis dalam satu pesan (**Mode hemat token**) lalu dikirim ke chat Captain. Captain menulis ringkasan di **Live Digest**.
+4. Saat worker butuh keputusan, Captain Deck mengirim pertanyaan ke chat Captain. Captain menjawab lewat `captain_update_digest { decision = { chat_id, answer } }`; kamu mendapat notifikasi dan bisa membuka chat terkait langsung dari daftar **Perlu Perhatian**.
+5. Saat Captain selesai, statusnya menjadi **Selesai** (`done`) dan tetap terlihat — tidak diarsipkan atau dihapus otomatis.
 
 ---
 
 ## Fitur Utama
 
 ### 1. Slash command + shortcut
-- Ketik **`/captain`** di composer (atau `/captain-deck`, `/deck`) untuk langsung membuka **Crew Inspector**.
-- Atau tekan **`Ctrl+Shift+O`** (`Cmd+Shift+O`). Tidak ada kartu Deck yang muncul — yang dibuka adalah panel Inspector di sisi chat.
+- Ketik **`/captain`** (muncul langsung di menu `/` saat mengetik `/c` atau `/deck`) untuk membuka **Crew Inspector** tanpa menghapus teks draft yang sudah kamu ketik.
+- Atau tekan **`Ctrl+Shift+O`** (`Cmd+Shift+O`). Inspector selalu terbuka (bahkan saat belum ada Captain) dengan panduan awal dan tombol 1-klik untuk memulai misi.
 
 ### 2. Composer Orchestrator Strip
-- Bar ringkas otomatis di atas composer saat kamu berada di chat Captain/Worker.
-- Menampilkan status live (`working`, `input`, `failed`, `done`), ringkasan crew, dan daftar hal yang perlu kamu tahu (**Needs You**, bersifat **read-only** — tidak ada tombol Allow/Deny/Resolve).
-- Akses cepat ke **Inspector** dan **Hide**. Saat disembunyikan, muncul *restore pill* mini untuk memunculkannya kembali.
+- Bar ringkas solid di atas composer saat kamu berada di chat Captain/Worker.
+- Menampilkan status live (`Berjalan`, `Menunggu keputusan`, `Error`, `Selesai`), jumlah worker selesai, dan ringkasan hal yang perlu perhatian.
+- Tombol jelas dengan tooltip: **Buka Inspector** dan **Sembunyikan strip**. Saat disembunyikan, muncul tombol **Tampilkan strip · {nama}** untuk memunculkannya kembali.
 - Spacer di transkrip menjaga baris streaming dan dialog persetujuan native tidak tertutup.
 
 ### 3. Crew Inspector
-- Tab di panel samping untuk memantau satu misi: judul & status Captain, misi, shared rules, **Live Digest** yang bisa dilipat, dan daftar attention.
-- Aksi operasional: **Quick Spawn Worker** (role, harness, model, effort, task, prompt) serta **Stop / Retry / Steer / Open / Detach** per worker.
-- Tombol **Open chat** untuk lompat ke percakapan Captain.
+- Tab di panel samping bertata letak kartu rapi untuk memulai dan memantau misi: kartu header Captain (dengan ikon asli provider & indikator **Guard kejelasan aktif** / **Hemat token aktif**), kartu **Misi · Aturan Bersama · Ringkasan Hasil** (`Baca semua` / `Ringkas`), indikator status **Semua berjalan lancar** atau kartu **Perlu Perhatian** yang bisa diklik (**Buka chat**), dan kartu per worker yang terurut rapi.
+- **Kartu Model & Penalaran Inline:** tertanam langsung sebagai kartu ringkas di dalam panel kanan (bukan popup) dengan **ikon SVG asli semua provider** (Antigravity, Claude Code, OpenCode, Pi), pencarian model, bintang favorit, daftar model asli dari Zeron tanpa entri dummy, serta **slider ASCII interaktif untuk tingkat penalaran (Reasoning / Effort)**.
+- **Guard Kejelasan Misi (ikut izin chat harness):** Captain menahan spawn worker dan bertanya klarifikasi dulu (memakai tool pertanyaan/interview bawaan harness) apabila misi kurang lengkap, ambigu, atau berisiko merusak proyek — kecuali user memang memilih mode **Langsung jalankan (Otonom / Full access)** atau memakai perintah otonom seperti `/goal`.
+- Aksi operasional berbahasa Indonesia lengkap dengan tooltip & konfirmasi aman: **Buka chat**, **Arahkan**, **Ulangi**, **Hentikan** *(hanya muncul saat worker aktif)*, **Lepas** (dengan konfirmasi), dan **Hapus** (dengan konfirmasi; chat asli tetap aman).
 
 ### 4. Badge sidebar & hover card
 - Badge **Captain** dan pill **`↳ role`** ditempatkan *setelah* `.session-title`, sehingga rename inline bawaan Zeron tetap berfungsi normal.
@@ -83,7 +84,7 @@ Skill manual **`captain-deck-orchestrator`** ([`skills/captain-deck-orchestrator
 ### Cara 3 — Langsung dari repository
 Tempel `https://github.com/Falbyarts/My-ZgX-Plugin/tree/main/plugins/captain-deck` ke kolom **Link** di **Install…**, lalu **Allow**.
 
-> **Catatan upgrade dari v1.x:** izin berubah (`files.read` dicopot) dan versi naik ke 2.0.0. Zeron akan meminta persetujuan ulang. Floating Deck, menu klik-kanan, lampiran file, dan fitur token-saving lama tidak lagi tersedia.
+> **Catatan upgrade dari v1.x:** izin berubah (`files.read` dicopot) dan versi naik ke 2.0.0. Zeron akan meminta persetujuan ulang. Floating Deck, menu klik-kanan, lampiran file, preset Compare/New, virtual Captain, dan sticky defaults diganti dengan Crew Inspector + Mode hemat token bawaan.
 
 ---
 
@@ -93,8 +94,10 @@ Tempel `https://github.com/Falbyarts/My-ZgX-Plugin/tree/main/plugins/captain-dec
 | --- | --- | --- |
 | **Show sidebar badges** | Aktif | Menampilkan badge Captain / `↳ role` di samping judul chat. |
 | **Show composer orchestrator strip** | Aktif | Menampilkan bar ringkas Captain/Crew di atas composer dengan akses ke Inspector. |
+| **Mode hemat token** | Aktif | Menggabungkan laporan worker paralel menjadi satu pesan (*batch*), meringkas output & cuplikan laporan worker, serta mencegah balasan dobel setelah digest diperbarui. |
+| **Guard kejelasan misi Captain** | Aktif | Menahan Captain agar tidak langsung spawn worker jika misi belum jelas, ambigu, atau berisiko merusak proyek; Captain bertanya dulu mengikuti mode izin chat harness kecuali user memilih otonom/full access. |
 
-Auto-report dan notifikasi kini **selalu aktif** sebagai bagian dari desain v2 — tidak ada lagi toggle untuk keduanya.
+Notifikasi keputusan Captain selalu aktif sebagai bagian dari desain v2; `auto_report` dapat dikontrol per Captain/worker oleh agent melalui tool `captain_promote` dan `captain_spawn_worker`.
 
 ---
 
@@ -126,7 +129,8 @@ Tidak ada izin `commands` (shell), `network`, `native`, atau `files.read`.
 - **Captain yang memutuskan:** panel Needs You bersifat read-only; keputusan worker dijawab lewat `captain_update_digest.decision`, dengan notifikasi untuk setiap keputusan.
 - **UI dirampingkan:** Floating Deck 4-tab, menu klik-kanan, preset Compare/New, lampiran file, shader border, quick preset, dan sticky defaults dihapus. `/captain` dan `Ctrl+Shift+O` kini membuka Crew Inspector.
 - **Harness dibatasi** menjadi OpenCode, Claude Code, Pi, Antigravity.
-- **Mesin token-saving dihapus:** batch auto-report, compact prompts, virtual Captain/Synthesize, probe harness, dan sinkronisasi setting orkestrasi.
+- **Mode hemat token built-in:** menggabungkan laporan worker paralel (*batch auto-report* dalam 1 pesan), instruksi output ringkas + cuplikan akhir yang padat, anti-double-turn saat digest diperbarui, dukungan flag `auto_report`, dan `include_replies=false` default pada `captain_status`.
+- **UI & akses ramah pengguna awam:** Crew Inspector terbuka langsung lewat `/captain` (muncul di menu `/` tanpa menghapus draft) atau `Ctrl+Shift+O`, dilengkapi onboarding + tombol **Mulai Misi Baru** & **Jadikan chat ini Captain**, label Bahasa Indonesia seragam dengan tooltip, item **Perlu Perhatian** bisa diklik **Buka chat**, dan konfirmasi 2-langkah untuk **Hapus dari pantauan** & **Lepas**.
 - **Alur tetap dua:** Build → Review (handoff `{{REPORT}}`) dan Parallel Swarm (maks 8 worker).
 - Tool `captain_update_digest` mendapat field `decision`.
 

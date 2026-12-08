@@ -12,6 +12,21 @@ local DOCK_GAP = 10
 
 local left_edge = ui.ref()
 local show_composer_bar = zeron.setting("show_composer_bar")
+local token_saver = zeron.setting("token_saver")
+local clarity_guard = zeron.setting("clarity_guard")
+
+local function strip_captain_slash(txt: string): (boolean, string)
+	for _, cmd in { "captain", "captain%-deck", "deck" } do
+		if string.match(txt, `^%s*/{cmd}%s+$`) then
+			return true, ""
+		end
+		local prefix = string.match(txt, `^(.-)%s+/{cmd}%s+$`)
+		if prefix ~= nil then
+			return true, prefix
+		end
+	end
+	return false, txt
+end
 
 local function report_strip_height(h: number)
 	pcall(client.set_strip_height, h)
@@ -113,7 +128,14 @@ zeron.place {
 			return ""
 		end
 
-		-- Plain /captrigger: clear the token and open the Crew Inspector.
+		-- Sinkronkan pengaturan mode hemat token & guard kejelasan ke background service.
+		ui.effect(function()
+			local ts = token_saver:get() ~= false
+			local cg = clarity_guard:get() ~= false
+			pcall(client.call, "sync_settings", { token_saver = ts, clarity_guard = cg })
+		end)
+
+		-- Deteksi /captain (dengan spasi): bersihkan hanya token slash tanpa menghapus teks draft sebelumnya.
 		local last_triggered_draft = ""
 		ui.effect(function()
 			local ok_d, d = pcall(zeron.draft)
@@ -122,20 +144,14 @@ zeron.place {
 				last_triggered_draft = ""
 				return
 			end
-			local matched = false
-			for _, cmd in { "captain", "captain%-deck", "deck" } do
-				if string.match(txt, `^%s*/{cmd}%s+$`) or string.match(txt, `^(.-)%s+/{cmd}%s+$`) then
-					matched = true
-					break
-				end
-			end
+			local matched, remaining = strip_captain_slash(txt)
 			if not matched then
 				last_triggered_draft = ""
 				return
 			end
 			if txt == last_triggered_draft then return end
 			last_triggered_draft = txt
-			pcall(zeron.compose, "", { replace = true })
+			pcall(zeron.compose, remaining, { replace = true })
 			local ok_p, ctx_panel = pcall(zeron.context, "panel")
 			client.open_inspector_for_active(if ok_p and ctx_panel ~= nil then ctx_panel else captured_panel)
 		end)
@@ -154,12 +170,17 @@ zeron.place {
 		end)
 
 		local strip_ref = ui.ref()
-		local function should_reserve(): boolean
+		local function has_strip_target(): boolean
 			if not is_chat_route() then return false end
 			if show_composer_bar:get() == false then return false end
 			local sid = active_sid()
-			if sid == "" or client.is_strip_dismissed(sid) then return false end
+			if sid == "" then return false end
 			return client.captain_of(sid) ~= nil or client.worker_of(sid) ~= nil
+		end
+
+		local function should_reserve(): boolean
+			if not has_strip_target() then return false end
+			return not client.is_strip_dismissed(active_sid())
 		end
 
 		local function sync_strip_size(size: any?)
@@ -214,7 +235,7 @@ zeron.place {
 				overflow = "visible",
 				pointer_events = "none",
 				ui.show(function(): boolean
-					return is_chat_route() and should_reserve()
+					return has_strip_target()
 				end, ui.div {
 					ref = strip_ref,
 					w_full = true,
@@ -266,7 +287,7 @@ zeron.place {
 -- 6. Keyboard shortcut.
 ui.command {
 	id = "open-crew-inspector",
-	title = "Open Crew Inspector",
+	title = "Buka Crew Inspector (Captain Deck)",
 	key = "cmd+shift+o",
 	run = function()
 		client.open_inspector_for_active(zeron.context("panel"))

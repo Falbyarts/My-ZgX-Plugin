@@ -14,10 +14,26 @@ local store = zeron.store("deck-v2", {
 	captains = {},
 	workers = {},
 	events = {},
+	prefs = {
+		token_saver = true,
+		clarity_guard = true,
+	},
 } :: any)
+
+type ReportEntry = {
+	role: string,
+	task: string,
+	harness: string,
+	outcome: string,
+	chat_id: string,
+	excerpt: string,
+}
 
 local seq = 0
 local last_error_at: { [string]: number } = {}
+local pending_reports: { [string]: { ReportEntry } } = {}
+local pending_flush_gen: { [string]: number } = {}
+local pending_flush_mode: { [string]: string } = {}
 
 local function next_id(prefix: string): string
 	seq += 1
@@ -76,10 +92,116 @@ local function load_state(): any
 	if type(s.captains) ~= "table" then s.captains = {} end
 	if type(s.workers) ~= "table" then s.workers = {} end
 	if type(s.events) ~= "table" then s.events = {} end
+	if type(s.prefs) ~= "table" then
+		s.prefs = { token_saver = true, clarity_guard = true }
+	else
+		if s.prefs.token_saver == nil then s.prefs.token_saver = true end
+		if s.prefs.clarity_guard == nil then s.prefs.clarity_guard = true end
+	end
 	return s
 end
 
 local state: any = load_state()
+
+local function is_token_saver_on(): boolean
+	return not (type(state.prefs) == "table" and state.prefs.token_saver == false)
+end
+
+local function is_clarity_guard_on(): boolean
+	return not (type(state.prefs) == "table" and state.prefs.clarity_guard == false)
+end
+
+local function sanitize_execution_mode(raw: any): string
+	local s = string.lower(trim(raw))
+	if s == "ask_first" or s == "autonomous" or s == "follow_harness" then
+		return s
+	end
+	return "follow_harness"
+end
+
+local HIGH_RISK_PATTERNS = {
+	"rm%s+%-rf",
+	"reset%s+%-%-hard",
+	"force%s*%-?push",
+	"git%s+clean%s+%-fd",
+	"drop%s+table",
+	"drop%s+database",
+	"truncate%s+table",
+	"hapus%s+semua",
+	"delete%s+all",
+	"refactor%s+semua",
+	"refactor%s+seluruh",
+	"refactor%s+all",
+	"rewrite%s+all",
+	"timpa%s+semua",
+	"overwrite%s+all",
+	"migrasi%s+database",
+	"schema%s+migration",
+}
+
+local function detect_high_risk(text: any): string?
+	local lower = string.lower(trim(text))
+	if lower == "" then return nil end
+	for _, pat in HIGH_RISK_PATTERNS do
+		local hit = string.match(lower, pat)
+		if hit then return hit end
+	end
+	return nil
+end
+
+local function is_underspecified(prompt: any): boolean
+	return #trim(prompt) < 18
+end
+
+local function clarity_guard_guidance(mode: string): string
+	if mode == "autonomous" then
+		return "Mode otonom aktif atas permintaan eksplisit user. Tetap jaga keamanan proyek dan hindari aksi destruktif di luar instruksi."
+	end
+	return "Ikuti mode izin asli chat harness-mu (supervised/auto/full-access). JANGAN langsung spawn worker jika tujuan belum lengkap, ambigu, atau berisiko merusak proyek — gunakan tool tanya/interview bawaan harness (mis. ask_question / grill / pertanyaan singkat di chat) sampai paham penuh, kecuali user memang meminta jalan langsung/otonom atau /goal. Setelah jelas, kirim mission_clear = true saat memanggil captain_spawn_worker."
+end
+
+local function has_running_workers(captain_id: string): boolean
+	for _, w in state.workers do
+		if w.captain_id == captain_id and w.status == "running" then
+			return true
+		end
+	end
+	return false
+end
+
+local function clear_pending_reports(captain_id: string)
+	pending_flush_gen[captain_id] = (pending_flush_gen[captain_id] or 0) + 1
+	pending_flush_mode[captain_id] = nil
+	pending_reports[captain_id] = nil
+end
+
+local function extract_compact_report(reply_text: any, max_len: number): string
+	local t = trim(reply_text)
+	if t == "" then
+		return ""
+	end
+	if #t <= max_len then
+		return t
+	end
+	-- Ambil bagian akhir (kesimpulan/hasil utama) dengan potongan bersih di batas baris/kata.
+	local budget = math.max(80, max_len - 2)
+	local tail = string.sub(t, #t - budget + 1)
+	local nl = string.find(tail, "\n", 1, true)
+	if nl and nl <= math.floor(budget * 0.35) then
+		local after_nl = trim(string.sub(tail, nl + 1))
+		if after_nl ~= "" then
+			return "…" .. after_nl
+		end
+	end
+	local sp = string.find(tail, "%s")
+	if sp and sp <= 32 then
+		local after_sp = trim(string.sub(tail, sp + 1))
+		if after_sp ~= "" then
+			return "…" .. after_sp
+		end
+	end
+	return "…" .. trim(tail)
+end
 
 local function save_and_emit()
 	state.rev = (tonumber(state.rev) or 0) + 1
@@ -157,6 +279,15 @@ local function ensure_captain(chat_id: string, opts: any): any
 			cap.name = non_empty(opts.name) or cap.name
 			cap.mission = non_empty(opts.mission) or cap.mission
 			cap.rules = non_empty(opts.rules) or cap.rules
+			if type(opts.auto_report) == "boolean" then
+				cap.auto_report = opts.auto_report
+			end
+			if non_empty(opts.execution_mode) then
+				cap.execution_mode = sanitize_execution_mode(opts.execution_mode)
+			end
+			if type(opts.mission_clear) == "boolean" then
+				cap.mission_confirmed = opts.mission_clear
+			end
 		end
 		if cap.status ~= "errored" and cap.status ~= "awaiting_input" then
 			cap.status = cap.status == "done" and "done" or "running"
@@ -178,6 +309,9 @@ local function ensure_captain(chat_id: string, opts: any): any
 		harness = sanitize_harness(opts.harness),
 		model = non_empty(opts.model),
 		effort = non_empty(opts.effort),
+		auto_report = if type(opts.auto_report) == "boolean" then opts.auto_report else true,
+		execution_mode = sanitize_execution_mode(opts.execution_mode),
+		mission_confirmed = if type(opts.mission_clear) == "boolean" then opts.mission_clear else (sanitize_execution_mode(opts.execution_mode) == "autonomous"),
 		status = non_empty(opts.status) or "running",
 		needs_you = {},
 		created_at = now,
@@ -246,6 +380,9 @@ local function worker_prompt(worker: any): string
 	if cap and cap.rules ~= "" then
 		table.insert(lines, "\nShared Rules from Captain:\n" .. cap.rules)
 	end
+	if is_token_saver_on() then
+		table.insert(lines, "\n[Format ringkas: jawab padat <=120 kata — Hasil, File, Verifikasi, Kendala.]")
+	end
 	return table.concat(lines, "\n")
 end
 
@@ -270,6 +407,7 @@ local function spawn_worker_internal(args: any): any
 		harness = sanitize_harness(args.harness),
 		model = non_empty(args.model),
 		effort = non_empty(args.effort),
+		auto_report = if type(args.auto_report) == "boolean" then args.auto_report else nil,
 		status = "running",
 		last_reply = "",
 		next_stage = if type(args.handoff) == "table" then args.handoff else nil,
@@ -300,8 +438,12 @@ end
 local function create_captain_internal(args: any): any
 	args = if type(args) == "table" then args else {}
 	local name = non_empty(args.name) or clip(args.mission or "Captain", 36)
+	local exec_mode = sanitize_execution_mode(args.execution_mode)
+	local guard_note = if is_clarity_guard_on() and exec_mode ~= "autonomous"
+		then "\n\nGUARD KEJELASAN MISI (WAJIB):\n- Ikuti mode izin chat harness-mu (supervised/auto/full-access).\n- Jika misi di atas masih kurang lengkap, ambigu, punya beberapa pilihan desain, atau berisiko merusak proyek, JANGAN langsung spawn worker. Gunakan tool pertanyaan bawaan harness (mis. ask_question / grill / pertanyaan ringkas di chat) untuk mengklarifikasi dengan user terlebih dahulu.\n- Hanya langsung jalankan worker bila ruang lingkup sudah sangat jelas & aman, atau user memang meminta mode otonom / full access / /goal.\n- Setelah yakin misi jelas, kirim `mission_clear = true` saat memanggil `captain_spawn_worker`."
+		else ""
 	local prompt = non_empty(args.prompt)
-		or `Kamu adalah Captain untuk misi berikut:\n\n{trim(args.mission or "")}\n\nAtur crew lewat tool captain_*, dengarkan laporan worker, dan tulis ringkasan akhir dengan captain_update_digest. Kamu yang memutuskan setiap permintaan input worker.`
+		or `Kamu adalah Captain untuk misi berikut:\n\n{trim(args.mission or "")}\n\nAtur crew lewat tool captain_*, dengarkan laporan worker, dan tulis ringkasan akhir dengan captain_update_digest. Kamu yang memutuskan permintaan input worker yang aman dan sesuai izin user.{guard_note}`
 	local res = new_chat({
 		prompt = prompt,
 		device = args.device,
@@ -322,6 +464,8 @@ local function create_captain_internal(args: any): any
 		harness = args.harness,
 		model = args.model,
 		effort = args.effort,
+		execution_mode = exec_mode,
+		mission_clear = args.mission_clear,
 	})
 	local h, m = read_meta(res.chat)
 	cap.harness = cap.harness or h
@@ -332,16 +476,99 @@ local function create_captain_internal(args: any): any
 	return cap
 end
 
+local function flush_pending_reports(captain_id: string)
+	pending_flush_gen[captain_id] = (pending_flush_gen[captain_id] or 0) + 1
+	pending_flush_mode[captain_id] = nil
+	local entries = pending_reports[captain_id]
+	pending_reports[captain_id] = nil
+	if type(entries) ~= "table" or #entries == 0 then
+		return
+	end
+	local cap = state.captains[captain_id]
+	if not cap then
+		return
+	end
+	local body: string
+	if #entries == 1 then
+		local e = entries[1]
+		local header = `[Captain Deck · Laporan Worker]\nRole: {e.role} | Task: {e.task} | Harness: {e.harness} | Hasil: {e.outcome} | Chat: {e.chat_id}`
+		body = if e.excerpt ~= "" then `{header}\n\nRingkasan:\n{e.excerpt}` else header
+	else
+		local blocks = { `[Captain Deck · Laporan Gabungan ({#entries} worker)]` }
+		for i, e in entries do
+			local line = `{i}. {e.role} | {e.task} | {e.harness} | {e.outcome} | Chat: {e.chat_id}`
+			if e.excerpt ~= "" then
+				line ..= `\n{e.excerpt}`
+			end
+			table.insert(blocks, line)
+		end
+		body = table.concat(blocks, "\n\n")
+	end
+	local ok, err = pcall(function()
+		zeron.send_message({ chat = captain_id, text = body, mode = "queue" }):await()
+	end)
+	if ok then
+		push_event("reported", `Laporan gabungan {#entries} worker dikirim ke {cap.name}`, captain_id, captain_id)
+	else
+		push_event("report_failed", `Gagal kirim laporan gabungan: {tostring(err)}`, captain_id, captain_id)
+	end
+	save_and_emit()
+end
+
+local function schedule_report_flush(captain_id: string, delay_secs: number, mode: string)
+	local gen = (pending_flush_gen[captain_id] or 0) + 1
+	pending_flush_gen[captain_id] = gen
+	pending_flush_mode[captain_id] = mode
+	zeron.task(function()
+		zeron.sleep(delay_secs):await()
+		if pending_flush_gen[captain_id] == gen then
+			flush_pending_reports(captain_id)
+		end
+	end)
+end
+
 local function report_to_captain(worker: any, outcome: string, reply: string)
 	local cap = state.captains[worker.captain_id]
-	if not cap or worker.captain_id == worker.chat_id or outcome == "interrupted" then
+	if not cap or worker.captain_id == worker.chat_id then
+		return
+	end
+	if outcome == "interrupted" then
+		local existing = pending_reports[worker.captain_id]
+		if type(existing) == "table" and #existing > 0 and not has_running_workers(worker.captain_id) then
+			schedule_report_flush(worker.captain_id, 1.5, "fast")
+		end
+		return
+	end
+	local should_report = if type(worker.auto_report) == "boolean" then worker.auto_report else (cap.auto_report ~= false)
+	if not should_report then
 		return
 	end
 	if (tonumber(worker.updated_at) or 0) <= (tonumber(cap.last_digest_at) or 0) then
 		return
 	end
+	local excerpt = extract_compact_report(reply, if is_token_saver_on() then 520 else 600)
+	if is_token_saver_on() then
+		local bucket = pending_reports[worker.captain_id]
+		if type(bucket) ~= "table" then
+			bucket = {}
+			pending_reports[worker.captain_id] = bucket
+		end
+		table.insert(bucket, {
+			role = worker.role or "worker",
+			task = worker.task or "",
+			harness = worker.harness or "default",
+			outcome = outcome,
+			chat_id = worker.chat_id,
+			excerpt = excerpt,
+		})
+		if not has_running_workers(worker.captain_id) then
+			schedule_report_flush(worker.captain_id, 1.5, "fast")
+		elseif pending_flush_mode[worker.captain_id] == nil then
+			schedule_report_flush(worker.captain_id, 45, "barrier_cap")
+		end
+		return
+	end
 	local header = `[Captain Deck · Laporan Worker]\nRole: {worker.role} | Task: {worker.task} | Harness: {worker.harness or "default"} | Hasil: {outcome} | Chat: {worker.chat_id}`
-	local excerpt = clip(reply, 600)
 	local body = if excerpt ~= "" then `{header}\n\nRingkasan:\n{excerpt}` else header
 	local ok, err = pcall(function()
 		zeron.send_message({ chat = worker.captain_id, text = body, mode = "queue" }):await()
@@ -523,7 +750,10 @@ zeron.on("chat.awaiting_input", function(e: any)
 	local cap = state.captains[worker.captain_id]
 	push_event("awaiting_input", `{worker.role} butuh keputusan Captain: {pending.title}`, worker.captain_id, chat_id)
 	if cap then
-		local message = `[Captain Deck · Keputusan Diperlukan]\nWorker: {worker.role} ({worker.task})\nPertanyaan: {pending.title}\nDetail: {pending.detail}\n\nJawab sebagai Captain dengan captain_update_digest `
+		local safety_hint = if is_clarity_guard_on() and cap.execution_mode ~= "autonomous"
+			then "\nPERHATIAN GUARD: Jika permintaan izin ini berisiko merusak proyek atau belum disetujui user, JANGAN asal `allow` — gunakan `flag_needs_you` dan tanya user dulu."
+			else ""
+		local message = `[Captain Deck · Keputusan Diperlukan]\nWorker: {worker.role} ({worker.task})\nPertanyaan: {pending.title}\nDetail: {pending.detail}{safety_hint}\n\nJawab sebagai Captain dengan captain_update_digest `
 			.. '{ decision = { chat_id = "' .. chat_id .. '", answer = "allow" | "deny" | "<jawaban>" } }'
 		pcall(function()
 			zeron.send_message({ chat = worker.captain_id, text = message, mode = "steer" }):await()
@@ -590,8 +820,8 @@ local function decide_input(chat_id: string, answer: string): (boolean, string?)
 			return true, nil
 		end
 		last_err = res
-		local reason = pcall(function() return zeron.reason(res) end)
-		if reason and (reason == "not_allowed" or reason == "not_found") then break end
+		local ok_r, reason = pcall(function() return zeron.reason(res) end)
+		if ok_r and (reason == "not_allowed" or reason == "not_found") then break end
 	end
 	return false, tostring(last_err)
 end
@@ -600,6 +830,22 @@ end
 
 zeron.serve("get_state", function()
 	return state
+end)
+
+zeron.serve("sync_settings", function(args: any)
+	if type(args) == "table" then
+		local changed = false
+		if type(args.token_saver) == "boolean" and state.prefs.token_saver ~= args.token_saver then
+			state.prefs.token_saver = args.token_saver
+			changed = true
+		end
+		if type(args.clarity_guard) == "boolean" and state.prefs.clarity_guard ~= args.clarity_guard then
+			state.prefs.clarity_guard = args.clarity_guard
+			changed = true
+		end
+		if changed then save_and_emit() end
+	end
+	return { ok = true, prefs = state.prefs }
 end)
 
 zeron.serve("promote_captain", function(args: any)
@@ -628,6 +874,7 @@ zeron.serve("update_captain", function(args: any)
 	if non_empty(a.digest) then
 		cap.digest = a.digest
 		cap.last_digest_at = os.time()
+		clear_pending_reports(chat_id)
 	end
 	if non_empty(a.status) then cap.status = a.status end
 	cap.updated_at = os.time()
@@ -638,6 +885,7 @@ end)
 zeron.serve("remove_captain", function(args: any)
 	local chat_id = non_empty(args and args.chat_id)
 	if not chat_id then return { removed = false } end
+	clear_pending_reports(chat_id)
 	state.captains[chat_id] = nil
 	for id, w in state.workers do
 		if w.captain_id == chat_id then state.workers[id] = nil end
@@ -671,8 +919,8 @@ zeron.serve("attach_worker", function(args: any)
 		updated_at = os.time(),
 	}
 	state.workers[worker_chat] = worker
-	push_event("worker_attached", `{worker.role} diaitkan ke Captain`, captain_id, worker_chat)
-	notify_decision(`Worker diaitkan · {worker.role}`, worker.task, worker_chat)
+	push_event("worker_attached", `{worker.role} dikaitkan ke Captain`, captain_id, worker_chat)
+	notify_decision(`Worker dikaitkan · {worker.role}`, worker.task, worker_chat)
 	save_and_emit()
 	return { worker = worker }
 end)
@@ -769,6 +1017,9 @@ zeron.serve("clear_events", function()
 end)
 
 zeron.serve("clear_all", function()
+	for cid in state.captains do
+		clear_pending_reports(cid)
+	end
 	state.captains = {}
 	state.workers = {}
 	state.events = {}
@@ -784,20 +1035,50 @@ zeron.serve("launch_workflow", function(args: any)
 	end
 	local task = trim(a.task or "")
 	if task == "" then error("Deskripsi tugas dibutuhkan", 0) end
+	local exec_mode = sanitize_execution_mode(a.execution_mode)
+	local subtasks = {}
+	for line in string.gmatch(trim(a.subtasks or ""), "[^\r\n]+") do
+		local clean = trim((string.gsub(line, "^[-*%d%.%)]+%s*", "")))
+		if clean ~= "" then table.insert(subtasks, clean) end
+	end
+	local risk_hit = detect_high_risk(task)
+	local should_clarify_first = exec_mode == "ask_first"
+		or (exec_mode == "follow_harness" and is_clarity_guard_on() and #subtasks == 0 and (#task < 32 or risk_hit ~= nil))
+
 	local captain_id = non_empty(a.captain_id)
 	if not captain_id then
+		local worker_hint = ""
+		if non_empty(a.primary_harness) or non_empty(a.primary_model) then
+			worker_hint = `\nPreferensi worker utama user: harness={non_empty(a.primary_harness) or "default"}, model={non_empty(a.primary_model) or "default"}, effort={non_empty(a.primary_effort) or "auto"}.`
+		end
+		if kind == "build_review" and (non_empty(a.secondary_harness) or non_empty(a.secondary_model)) then
+			worker_hint ..= `\nPreferensi reviewer user: harness={non_empty(a.secondary_harness) or "default"}, model={non_empty(a.secondary_model) or "default"}, effort={non_empty(a.secondary_effort) or "auto"}.`
+		end
+		local clarify_prompt: string? = nil
+		if should_clarify_first then
+			clarify_prompt = `Kamu adalah Captain untuk alur {kind} dengan misi:\n\n{task}{worker_hint}\n\nGUARD KEJELASAN MISI AKTIF:\n1. Periksa apakah misi ini sudah cukup lengkap, jelas, dan aman untuk proyek.\n2. Jika masih ada yang ambigu, belum lengkap, atau berisiko merusak proyek{if risk_hit then ` (terdeteksi kata berisiko: "{risk_hit}")` else ""}, JANGAN langsung spawn worker — tanyakan klarifikasi ringkas ke user memakai tool pertanyaan/interview bawaan harness (mis. ask_question / tanya langsung di chat) terlebih dahulu.\n3. Setelah user mengonfirmasi (atau jika misi memang sudah sangat jelas & read-only), baru jalankan worker dengan captain_spawn_worker (sertakan mission_clear = true) lalu tulis ringkasan via captain_update_digest.`
+		end
 		local cap = create_captain_internal({
 			name = non_empty(a.captain_name) or clip(task, 36),
 			mission = task,
 			rules = a.rules,
+			prompt = clarify_prompt,
 			harness = a.captain_harness or a.primary_harness,
 			model = a.captain_model or a.primary_model,
 			effort = a.captain_effort or a.primary_effort,
 			project = a.project,
 			device = a.device,
 			cwd = a.cwd,
+			execution_mode = exec_mode,
+			mission_clear = not should_clarify_first,
 		})
 		captain_id = cap.chat_id
+	end
+	if should_clarify_first then
+		push_event("workflow_clarify", `Captain "{clip(task, 40)}" memeriksa kejelasan misi dulu`, captain_id, captain_id)
+		notify_decision("Captain memeriksa kejelasan misi", clip(task, 160), captain_id)
+		save_and_emit()
+		return { captain_id = captain_id, workers = {}, awaiting_clarification = true }
 	end
 	local spawned = {}
 	local base = {
@@ -831,11 +1112,6 @@ zeron.serve("launch_workflow", function(args: any)
 		})
 		table.insert(spawned, builder.chat_id)
 	else
-		local subtasks = {}
-		for line in string.gmatch(trim(a.subtasks or ""), "[^\r\n]+") do
-			local clean = trim((string.gsub(line, "^[-*%d%.%)]+%s*", "")))
-			if clean ~= "" then table.insert(subtasks, clean) end
-		end
 		if #subtasks == 0 then table.insert(subtasks, task) end
 		for i, sub in subtasks do
 			if i > 8 then break end
@@ -927,7 +1203,16 @@ zeron.tool {
 		if not chat_id then return { error = "chat_id dibutuhkan" } end
 		local cap = ensure_captain(chat_id, a)
 		notify_decision(`Captain ditunjuk · {cap.name}`, "Agent mempromosikan chat menjadi Captain.", chat_id)
-		return { ok = true, chat_id = chat_id, name = cap.name }
+		return {
+			ok = true,
+			chat_id = chat_id,
+			name = cap.name,
+			execution_mode = cap.execution_mode,
+			guard = {
+				clarity_guard = is_clarity_guard_on(),
+				guidance = clarity_guard_guidance(cap.execution_mode),
+			},
+		}
 	end,
 }
 
@@ -944,6 +1229,58 @@ zeron.tool {
 		if not state.captains[captain_id] then
 			ensure_captain(captain_id, { name = "Captain", mission = "Misi tanpa judul" })
 		end
+		local cap = state.captains[captain_id]
+		if a.mission_clear == true then
+			cap.mission_confirmed = true
+		end
+		-- Guard Kejelasan Misi: cegah spawn worker bila misi belum jelas / berisiko tinggi
+		-- (mengikuti mode izin harness, kecuali mode autonomous atau sudah dikonfirmasi mission_clear = true).
+		if is_clarity_guard_on() and cap.execution_mode ~= "autonomous" then
+			local confirmed = a.mission_clear == true or cap.mission_confirmed == true
+			if a.mission_clear == false then
+				return {
+					blocked_by_guard = true,
+					error = "Spawn ditahan oleh Guard Kejelasan Misi karena mission_clear = false.",
+					next_step = "Gunakan tool pertanyaan bawaan harness (mis. ask_question / tanya langsung user) untuk memperjelas tujuan & batasan dulu, lalu panggil ulang dengan mission_clear = true.",
+				}
+			end
+			if cap.execution_mode == "ask_first" and not confirmed then
+				return {
+					blocked_by_guard = true,
+					error = "Captain ini berjalan dengan mode ask_first — wajib klarifikasi dengan user sebelum menjalankan worker.",
+					next_step = "Tanyakan detail yang belum jelas ke user memakai tool pertanyaan bawaan harness, lalu panggil ulang captain_spawn_worker dengan mission_clear = true.",
+				}
+			end
+			local check_list: { { prompt: string, task: string } } = {}
+			if type(a.workers) == "table" then
+				for _, w in a.workers do
+					if type(w) == "table" then
+						table.insert(check_list, { prompt = trim(w.prompt or ""), task = trim(w.task or "") })
+					end
+				end
+			else
+				table.insert(check_list, { prompt = trim(a.prompt or ""), task = trim(a.task or "") })
+			end
+			for _, item in check_list do
+				if not confirmed then
+					if is_underspecified(item.prompt) then
+						return {
+							blocked_by_guard = true,
+							error = "Prompt worker terlalu singkat / belum jelas untuk dijalankan otomatis.",
+							next_step = "Perjelas tujuan, ruang lingkup file, dan kriteria selesai bersama user dulu (pakai tool pertanyaan bawaan harness bila perlu), lalu panggil ulang dengan prompt lengkap atau mission_clear = true.",
+						}
+					end
+					local risk = detect_high_risk(item.prompt .. " " .. item.task)
+					if risk then
+						return {
+							blocked_by_guard = true,
+							error = `Terdeteksi instruksi berisiko tinggi ("{risk}") tanpa konfirmasi kejelasan misi.`,
+							next_step = "Tanyakan konfirmasi ke user terlebih dahulu menggunakan tool pertanyaan bawaan harness (kecuali user memang sudah meminta full-access/otonom), lalu panggil ulang dengan mission_clear = true.",
+						}
+					end
+				end
+			end
+		end
 		local spawned = {}
 		if type(a.workers) == "table" then
 			for i, w in a.workers do
@@ -953,6 +1290,7 @@ zeron.tool {
 					role = w.role, task = w.task, prompt = w.prompt,
 					harness = w.harness, model = w.model, effort = w.effort,
 					project = w.project, device = w.device, cwd = w.cwd,
+					auto_report = if type(w.auto_report) == "boolean" then w.auto_report else a.auto_report,
 					handoff = w.handoff,
 				})
 				if ok then
@@ -968,6 +1306,7 @@ zeron.tool {
 				role = a.role, task = a.task, prompt = a.prompt,
 				harness = a.harness, model = a.model, effort = a.effort,
 				project = a.project, device = a.device, cwd = a.cwd,
+				auto_report = a.auto_report,
 				handoff = a.handoff,
 			})
 			if not ok then return { error = tostring(res) } end
@@ -1011,8 +1350,8 @@ zeron.tool {
 			status = "running", last_reply = "",
 			created_at = os.time(), updated_at = os.time(),
 		}
-		push_event("worker_attached", "Worker diaitkan", captain_id, worker_chat)
-		notify_decision("Worker diaitkan Captain", non_empty(a.task) or "Worker baru", worker_chat)
+		push_event("worker_attached", "Worker dikaitkan", captain_id, worker_chat)
+		notify_decision("Worker dikaitkan Captain", non_empty(a.task) or "Worker baru", worker_chat)
 		save_and_emit()
 		return { ok = true }
 	end,
@@ -1031,6 +1370,7 @@ zeron.tool {
 		if non_empty(a.digest) then
 			cap.digest = a.digest
 			cap.last_digest_at = os.time()
+			clear_pending_reports(captain_id)
 		end
 		local decisions = {}
 		if type(a.decision) == "table" then

@@ -35,23 +35,39 @@
       "kind": "switch",
       "label": "Show composer orchestrator strip",
       "section": "Interface"
+    },
+    {
+      "default": true,
+      "description": "Gabungkan laporan worker paralel menjadi satu pesan (batch), ringkas output worker, dan cegah balasan dobel untuk menghemat token.",
+      "id": "token_saver",
+      "kind": "switch",
+      "label": "Mode hemat token",
+      "section": "Otomasi & Token"
+    },
+    {
+      "default": true,
+      "description": "Cegah Captain langsung spawn worker bila misi belum jelas, ambigu, atau berisiko merusak proyek. Captain wajib bertanya dulu mengikuti mode izin chat harness, kecuali user meminta otonom/full access.",
+      "id": "clarity_guard",
+      "kind": "switch",
+      "label": "Guard kejelasan misi Captain",
+      "section": "Otomasi & Token"
     }
   ],
   "settings_description": "Monitor Captains, Crew, live digests and decisions from a composer strip and Crew Inspector; the Captain agent coordinates the crew.",
   "signature": {
     "files": {
-      "README.md": "2f5c6ffac15a725dc364820e63b30a88db8ebceda715499738b28767cb93f69c",
-      "badges.luau": "725efc0625abb06723d9a2d266bccf75a8dee68b8c02a0f3d8ce2206b9ba0be8",
-      "client.luau": "a74ba64277105cb0e99284d153a19d64a81a7c29920997449999c5c188f4b683",
+      "README.md": "54020e722cf1688317c8f5f43afe2bdf94667b16dfefa1879c14523816011ff9",
+      "badges.luau": "8ee3f1c2f78748de50d27e3d4e203a59e247133e684d40224f759f55c228e6fa",
+      "client.luau": "386cc3f302952d9ec501e83f19a4fce8393a9fa8321853959142f2356be587a4",
       "icon.svg": "8c2ee2ea04824d1b67b5ec8124fd007d0aa0aa25cf592f13e574ae1abf2bc735",
-      "init.luau": "9171423d62f84b83874da730bb2fed5dca476db2d5275121440f9d2c1b3321de",
-      "inspector.luau": "5b55601f074fc019481ee1b3e2e16fce0693a2bb562b5ba0ac330996de33a57a",
-      "locales/en.json": "a2b5982af37b6314a0150733990f3201ce045c9e914d76915c21e44ce3f9c865",
-      "service.luau": "a5f7ff5abf49bfb381b79cba9e1e82749d65d585ab5224fba560eddf529d6a81",
+      "init.luau": "51b18b3af4e874a1da0b5e8a78ba1dac0e3230cfd871684308b6e859eafb5001",
+      "inspector.luau": "37ba96aa633146730b0fe047ed65dbcc4b2d0c41ae3f6dece7da0817eacc7421",
+      "locales/en.json": "354d6f492b32e3ec6fcef8e93df6f1c87f2d1baa89df7973afdecb83ca8d89fe",
+      "service.luau": "5a851a59bd3be0f16b5a09b132151d563b1ef96ce11082286cbe6822215358e2",
       "zeron.luau": "178b79b55566c9643b26181539b8e1348482179a169da98ba384cd66f3f8a483"
     },
     "key": "qe0KcCOqgglmdlcmQdH38lS8wk-P2wEL0lS_5m7L9II",
-    "sig": "6AX-lgQ4qMohxGNkU4bXeMzQE9woo-4Y-9fdamusq04SlgTUVbBwOBiAew44V8s4eTmxYRUCvtRXa40cZcEzAQ"
+    "sig": "crhIrWU7z_xb5ertjsfGK_RSzPF7AIfFLmV3UYNl_5BcmLl1lrPnDSitRxf7IEFYg5tUrQsDqyWD8rPXuRM5Bg"
   },
   "tools": [
     {
@@ -83,9 +99,22 @@
             "description": "Chat id to promote (default: caller).",
             "type": "string"
           },
+          "execution_mode": {
+            "description": "Mission safety mode: follow_harness (default — follow chat permission mode and ask when ambiguous/risky), ask_first (always clarify before spawning), or autonomous (user explicitly authorized direct full-access execution).",
+            "enum": [
+              "follow_harness",
+              "ask_first",
+              "autonomous"
+            ],
+            "type": "string"
+          },
           "mission": {
             "description": "Captain goal/mission.",
             "type": "string"
+          },
+          "mission_clear": {
+            "description": "Set true only after confirming the user's goal, scope, and risks are clear (or user explicitly requested autonomous execution).",
+            "type": "boolean"
           },
           "name": {
             "description": "Short Captain display name.",
@@ -152,6 +181,10 @@
           "harness": {
             "description": "Target harness id (omitted = default).",
             "type": "string"
+          },
+          "mission_clear": {
+            "description": "Set true once requirements/scope are confirmed clear (or user explicitly authorized autonomous/full-access execution). Required when spawning risky/destructive tasks under clarity_guard.",
+            "type": "boolean"
           },
           "model": {
             "description": "Target model id.",
