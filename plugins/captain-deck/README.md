@@ -1,13 +1,21 @@
-# Captain Deck
+# Captain Deck v2
 
-Harness-agnostic multi-agent orchestration plugin for **Zeron**.
+Lightweight multi-agent orchestration plugin for **Zeron**.
 
-Orchestrate Captains, Crew trees, cross-harness workflows, live attention digests, and agent-to-agent tools across **every harness** Zeron supports (Pi, Claude Code, Codex, OpenCode, Antigravity, Hermes, Cursor, and any ACP agent) — with zero harness lock-in and zero external CLI dependencies.
+One Captain owns one mission. The Captain agent coordinates its crew and decides worker approvals; you monitor from a compact strip above the composer and the Crew Inspector, and get a Zeron notification for every Captain decision.
 
 ## Highlights
 
-- **Captains & Crew Trees** — Promote any existing chat into a Captain or launch a new one on any harness, then spawn or attach workers under it with clear visual hierarchy.
-- **100% Harness-Agnostic** — Mix and match any harness and model per worker (e.g. build with OpenCode/Pi, review with Antigravity/Claude Code).
-- **Attention Digest ("Needs You")** — Headless background service tracks `turn.started`, `turn.finished`, `turn.errored`, and `chat.awaiting_input` across all harnesses, auto-reports to Captains, and notifies you only when a worker needs you.
-- **Cross-Harness Workflows** — Built-in presets for **Build -> Cross-Harness Review** (automatic handoff on completion), **Plan & Fan-Out Swarm**, and **Parallel Harness Compare**.
-- **Native Agent Tools** — Exposes `captain_status`, `captain_promote`, `captain_spawn_worker`, `captain_message_worker`, `captain_attach_worker`, and `captain_update_digest` to every agent in Zeron.
+- **Composer Orchestrator Strip** — live Captain/crew status, read-only Needs You list, quick access to the Inspector, and a restore pill.
+- **Crew Inspector** — mission, shared rules, Live Digest, crew list, quick spawn, and Stop / Retry / Steer / Open / Detach per worker.
+- **Fast access** — type `/captain` in the composer or press `Ctrl+Shift+O` (`Cmd+Shift+O`) to open the Crew Inspector; sidebar badges keep Captain and worker roles visible during inline rename.
+- **Two workflows** — Build → Review with automatic `{{REPORT}}` handoff, and Parallel Swarm with up to 8 workers.
+- **Fixed harness set** — OpenCode, Claude Code, Pi, Antigravity.
+- **Six native agent tools** — `captain_status`, `captain_promote`, `captain_spawn_worker`, `captain_message_worker`, `captain_attach_worker`, `captain_update_digest` (now with `decision` for answering a worker's awaited input).
+- **Background service** — tracks turn events, auto-reports worker results to the Captain, and notifies the human on every decision.
+
+## What changed in v2
+
+The Floating Deck, right-click session menus, file/image attachments, Compare/New presets, virtual Captain/Synthesize, quick presets, sticky defaults, and the batch/compact token-saving engine were removed. Captain status stays `done` after a mission instead of being archived. Installing v2 requires allowing the updated permissions once in Zeron.
+
+See `docs/captain-deck.md` in the repository for the full guide.

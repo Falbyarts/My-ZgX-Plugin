@@ -7,116 +7,83 @@ description: >-
   general coding, research, or normal multi-step tasks.
 ---
 
-# Captain Deck Orchestrator
+# Captain Deck Orchestrator (v2)
 
-Orchestrate multi-agent crews across any Zeron harness (Claude Code, Codex, OpenCode, Antigravity, Pi, Hermes, Cursor, or any ACP harness) using Captain Deck's native `captain_*` tools.
+Kapten Deck v2 memakai model **satu Captain = satu misi**. Captain Agent yang memutuskan approval worker; manusia hanya memantau dan menerima notifikasi untuk setiap keputusan.
 
-## 1. Activation Contract
+Harness yang didukung: **OpenCode, Claude Code, Pi, Antigravity**. Tidak ada dukungan Codex, Hermes, Cursor, atau ACP generik di v2.
 
-- **Use ONLY when** the user explicitly asks to use Captain Deck, names `captain_*` / Captain Deck orchestrator tools, or manually invokes this skill with an orchestrator jobdesk.
-- **Do NOT use** for ordinary subagent delegation, single-agent coding, quick research, or standard multi-step work — use normal built-in subagents or direct tools instead.
+## 1. Aturan aktivasi
 
-## 2. Fast Pre-Flight Discovery (Never Guess IDs)
+- Pakai **hanya** saat user meminta Captain Deck / tool `captain_*` secara eksplisit, atau menjalankan skill ini dengan jobdesk orkestrasi.
+- Jangan pakai untuk delegasi subagent biasa, riset cepat, atau pekerjaan multi-langkah normal.
 
-Run these read-only checks before promoting or spawning:
+## 2. Pra-pemeriksaan (jangan menebak id)
 
-1. Call `whoami` -> capture the calling `chat.id`, `deviceId`, `project.id`, and `cwd`.
-2. Call `captain_status {}` -> check whether the current chat is already a Captain or has active crew/unresolved `needs_you` items.
-3. **Only when the user requests a specific or alternate harness/model**: call `list_harnesses`, then `list_models(harness)` to get exact harness and model IDs. Never invent or guess model strings.
+1. `whoami` → catat `chat.id`, `deviceId`, `project.id`, `cwd`.
+2. `captain_status {}` → cek apakah chat ini sudah Captain, crew aktif, atau item `needs_you` yang belum selesai.
+3. Bila perlu harness/model berbeda, panggil `list_harnesses` lalu `list_models(harness)`. Jangan mengarang string model.
 
-## 3. Exact Reference of All 6 Captain Deck Tools
+## 3. Enam tool (tetap)
 
-Depending on the harness, tools are exposed as `captain_<name>` or `captain_deck__captain_<name>`.
+Bergantung harness, tool tampil sebagai `captain_<nama>` atau `captain_deck__captain_<nama>`.
 
-| Tool | Required | Optional Parameters & Defaults | Purpose |
+| Tool | Wajib | Opsi penting | Fungsi |
 | :--- | :--- | :--- | :--- |
-| `captain_promote` | *(none)* | `chat_id` (default: calling chat), `name`, `mission`, `rules`, `auto_report` (`boolean`, default `true`) | Promote a chat into a Captain with persistent mission & shared crew rules. |
-| `captain_spawn_worker` | `prompt` or `workers` | `captain_id` (default: calling chat; auto-promotes), `role`, `task`, `harness` (default: Zeron default), `model`, `effort`, `project`, `device`, `cwd`, `auto_report` (default: Captain's setting), `handoff` (`object`), `workers` (`array`, up to 8 workers in 1 call) | Spawn one worker or a batch of up to 8 parallel workers on any harness/model/project/device under a Captain. |
-| `captain_status` | *(none)* | `captain_id` (default: caller's Captain, or all Captains if unassigned), `include_replies` (`boolean`, default `false`) | Inspect Captain state, crew statuses, rules, digest, and `needs_you` (pass `include_replies: true` only when you need worker reply excerpts). |
-| `captain_message_worker` | `chat_id`, `text` | `mode` (`"queue"` \| `"steer"`, default `"queue"`) | Send a follow-up (`queue`) or mid-turn redirect (`steer`) to any worker or Captain chat. |
-| `captain_attach_worker` | `worker_chat` | `captain_id` (default: calling chat), `role`, `task` | Attach an existing Zeron chat as a tracked worker under a Captain. |
-| `captain_update_digest` | *(none)* | `captain_id` (default: calling chat or its parent Captain), `mission`, `rules`, `digest`, `flag_needs_you` (`object`), `resolve_item_id` (`string`) | Update persistent mission/rules/digest, escalate a blocker, or resolve a Needs You item. |
+| `captain_status` | – | `captain_id`, `include_replies` (default `false`) | Baca Captain, crew, status, digest, dan `needs_you`. |
+| `captain_promote` | – | `chat_id` (default chat pemanggil), `name`, `mission`, `rules` | Jadikan chat seorang Captain untuk satu misi. |
+| `captain_spawn_worker` | `prompt` atau `workers[]` | `captain_id`, `role`, `task`, `harness`, `model`, `effort`, `project`, `device`, `cwd`, `handoff`, `workers[]` (maks 8) | Spawn satu atau beberapa worker. |
+| `captain_message_worker` | `chat_id`, `text` | `mode = "queue"` \| `"steer"` | Kirim instruksi lanjutan atau koreksi di tengah jalan. |
+| `captain_attach_worker` | `worker_chat` | `captain_id`, `role`, `task` | Kaitkan chat yang sudah ada sebagai worker. |
+| `captain_update_digest` | – | `captain_id`, `mission`, `rules`, `digest`, `flag_needs_you`, `resolve_item_id`, **`decision`** | Tulis ringkasan, eskalasi blocker, selesaikan item, atau **putuskan input worker**. |
 
-### Exact Nested Object Schemas
+### Objek bersarang
 
-- **`captain_spawn_worker.handoff`**: automatically spawns a next-stage worker when the primary worker completes cleanly.
-  - `role?` (`string`) — next worker role (e.g. `"reviewer"`).
-  - `task?` (`string`) — short task summary shown in the Crew tree.
-  - `harness?` (`string`), `model?` (`string`), `effort?` (`string`) — target agent override.
-  - `prompt_template?` (`string`) — prompt for the next worker; include `{{REPORT}}` to inject the previous worker's final reply.
-- **`captain_update_digest.flag_needs_you`**: surfaces an escalation in Captain Deck's Needs You panel and posts a Zeron notification.
-  - `title?` (`string`) — short action/decision headline.
-  - `detail?` (`string`) — context and exact choice needed from the human.
-  - `worker_chat?` (`string`) — related worker chat id (for one-click Open).
+- `captain_spawn_worker.handoff`: `role`, `task`, `harness`, `model`, `effort`, `prompt_template`. Gunakan `{{REPORT}}` untuk menyisipkan laporan worker sebelumnya. Dipakai oleh alur **Build → Review**.
+- `captain_update_digest.flag_needs_you`: `title`, `detail`, `worker_chat`. Membuat item **Needs You** dan notifikasi ke manusia.
+- **`captain_update_digest.decision`**: `chat_id` (chat worker yang menunggu input) + `answer`. Untuk prompt izin, pakai `allow` / `always` / `deny`; untuk pertanyaan bebas, isi jawaban teks. Setiap keputusan memicu notifikasi ke manusia.
 
-## 4. Orchestration Playbooks
+## 4. Playbook
 
-### Playbook 1: Parallel Crew Fan-Out
+### A. Build → Review
 
-1. Call `captain_promote` once on the current chat with a concise `name`, `mission`, and shared `rules` (automatically prepended to every spawned worker).
-2. Partition the work into strictly disjoint file/module scopes so parallel writers never collide.
-3. Spawn workers in parallel in ONE call via `captain_spawn_worker { workers: [...] }` (e.g. `researcher`, `builder`, `verifier`), passing `project`/`cwd`/`device` when needed and crisp `role` + `task` labels.
-4. **Anti Double-Turn Rule (CRITICAL for Token Savings)**:
-   - **Async mode (recommended)**: leave `auto_report: true` and **END YOUR TURN immediately** after spawning (do NOT call `wait_for_turn`). Captain Deck will wake you once with a single batched `[Captain Deck · Crew Report (N)]` when all workers finish.
-   - **Sync mode**: only if you explicitly want to block with `wait_for_turn` in the same turn, pass **`auto_report: false`** on `captain_spawn_worker` so Captain Deck does not wake you a second time after you already replied.
-5. Synthesize outcomes and write a concise summary via `captain_update_digest { digest = "..." }` (updating `digest` also clears any redundant pending auto-reports).
+1. `captain_promote` pada chat saat ini dengan `name`, `mission`, `rules` singkat.
+2. `captain_spawn_worker` dengan `role = "builder"`, `prompt` jelas, dan `handoff` berisi `role = "reviewer"`, `harness` berbeda, serta `prompt_template` bertanda `{{REPORT}}`.
+3. Saat builder selesai bersih, reviewer otomatis muncul. Captain menulis `digest` akhir via `captain_update_digest`.
 
-### Playbook 2: Build -> Cross-Harness Review (`handoff`)
+### B. Parallel Swarm
 
-Use `handoff` for a zero-babysitting two-stage pipeline:
+1. `captain_promote` sekali.
+2. Bagi kerja menjadi subtitle **tanpa tumpang tindih** (file/module berbeda antar worker).
+3. Spawn semuanya dalam **satu** panggilan: `captain_spawn_worker { workers: [...] }`, maksimal 8.
+4. Setelah laporan masuk, tulis satu `digest` ringkas. Captain akan berakhir dengan status `done` dan tetap terlihat di strip/Inspector.
+
+### C. Keputusan worker (Captain yang memutuskan)
+
+Saat worker menunggu input, Captain Deck mengirim ringkasan ke chat Captain. Jawab dengan:
 
 ```json
 {
-  "role": "builder",
-  "task": "Implement feature X + tests",
-  "harness": "<primary-harness>",
-  "prompt": "Implement feature X in src/x.ts, run unit tests, and summarize every changed file.",
-  "handoff": {
-    "role": "reviewer",
-    "task": "Review feature X (read-only)",
-    "harness": "<other-harness>",
-    "prompt_template": "Read-only review. DO NOT edit files or commit.\nInspect git diff and changed files, list Critical vs Minor issues with file:line.\n\nBuilder report:\n{{REPORT}}"
-  }
+  "decision": {
+    "chat_id": "<worker_chat_id>",
+    "answer": "allow"
+  },
+  "digest": "Builder diizinkan melanjutkan migrasi."
 }
 ```
 
-When the builder finishes cleanly, Captain Deck spawns the reviewer automatically and injects the builder's final reply into `{{REPORT}}`.
+Manusia menerima notifikasi untuk keputusan ini. Jangan menunggu tombol Allow/Deny — tombol tersebut tidak ada di v2.
 
-### Playbook 3: Mid-Turn Steer vs Queue
+### D. Steer vs Queue
 
-- **`mode: "steer"`**: use when a running worker is heading down the wrong path or requirements changed right now — delivers immediately at the next input boundary.
-- **`mode: "queue"`** (default): use for a clean follow-up instruction after the worker finishes its current turn.
+- `mode = "steer"`: koreksi mendesak untuk worker yang sedang berjalan.
+- `mode = "queue"` (default): instruksi lanjutan setelah turn selesai.
 
-```json
-{
-  "chat_id": "<worker_chat_id>",
-  "mode": "steer",
-  "text": "Stop editing foo.ts — keep changes strictly inside bar.ts and re-run tests."
-}
-```
+## 5. Aturan kebersihan
 
-### Playbook 4: Human-Touch Escalation & Digest Hygiene
-
-- Keep `digest` short, current, and scannable (status, completed milestones, active blockers) using `captain_update_digest`.
-- Whenever a destructive action, product decision, credential, or unresolvable blocker requires the human, call:
-
-```json
-{
-  "digest": "Builder finished auth refactor; waiting on human decision for migration strategy.",
-  "flag_needs_you": {
-    "title": "Choose DB migration mode",
-    "detail": "Option A: zero-downtime dual-write. Option B: offline schema swap.",
-    "worker_chat": "<worker_chat_id>"
-  }
-}
-```
-
-- Once the human decides or the blocker clears, read the item `id` from `captain_status` and close it with `captain_update_digest { resolve_item_id = "<item_id>" }`.
-
-## 5. Worker Prompt & Hygiene Rules
-
-1. **Crisp `role` and `task` always**: use short standard roles (`researcher`, `builder`, `reviewer`, `verifier`, `tester`, `planner`) and a concise `task` — Zeron's sidebar highlights `role` and the Crew tree shows `task`.
-2. **Disjoint write ownership**: every parallel writer must receive an explicit allow-list of files/modules it owns and a clear DO NOT TOUCH boundary for peer files.
-3. **Read-only guardrails**: explicitly instruct `researcher`, `reviewer`, and `verifier` workers: *"Read-only — DO NOT edit files, stage changes, or run mutating commands."*
-4. **Respect Zeron's 16-message auto-report loop guard**: Zeron halts consecutive automated chat-to-chat loops after 16 messages. Batch instructions and synthesize multiple worker reports in one turn instead of ping-ponging tiny messages.
-5. **No unrequested destructive actions**: never commit, push, force-reset, or delete user files/branches unless the user explicitly authorized it.
+1. `role` dan `task` selalu singkat dan jelas.
+2. Setiap worker paralel dapat **daftar file/module sendiri** dan larangan menyentuh pekerjaan rekan.
+3. Worker `reviewer` / `verifier` bersifat **read-only**: jangan edit, stage, atau commit.
+4. Jangan menulis `digest` berulang kali untuk hal yang sama; sekali cukup.
+5. Captain selesai = `done`. Misi lama tidak dihapus otomatis; hapus hanya jika user meminta.
+6. Tanpa aksi destruktif yang tidak diminta: jangan commit, push, force-reset, atau hapus file/branch user.

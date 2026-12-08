@@ -1,5 +1,5 @@
 {
-  "description": "Harness-agnostic multi-agent orchestration deck: Captains, Crew trees, cross-harness workflows, live attention digest, and native agent tools.",
+  "description": "Lightweight multi-agent orchestration for Zeron: one Captain per mission, a live composer strip and Crew Inspector, automatic Build-to-Review and Swarm runs, and six native agent tools.",
   "entry": "init.luau",
   "icon": "icon.svg",
   "id": "captain-deck",
@@ -14,84 +14,12 @@
     "messages.read",
     "messages.send",
     "models.read",
-    "files.read",
     "notifications",
     "service",
     "tools"
   ],
   "service": "service.luau",
   "settings": [
-    {
-      "default": true,
-      "description": "Automatically send a concise report to a worker's Captain when the worker finishes a turn or hits an error.",
-      "id": "default_auto_report",
-      "kind": "switch",
-      "label": "Auto-report to Captain",
-      "section": "Orchestration"
-    },
-    {
-      "default": true,
-      "description": "Coalesce simultaneous worker completions into a single Captain report instead of waking the Captain once per worker.",
-      "id": "batch_auto_report",
-      "kind": "switch",
-      "label": "Batch auto-reports",
-      "section": "Orchestration"
-    },
-    {
-      "default": true,
-      "description": "Append a concise <=120-word structured output format rule to worker prompts to save tokens.",
-      "id": "compact_prompts",
-      "kind": "switch",
-      "label": "Compact worker outputs",
-      "section": "Orchestration"
-    },
-    {
-      "default": true,
-      "description": "Post a Zeron notification when a worker awaits input, hits an error, or a Captain flags an item for you.",
-      "id": "notify_on_attention",
-      "kind": "switch",
-      "label": "Attention notifications",
-      "section": "Orchestration"
-    },
-    {
-      "default": "",
-      "description": "Default harness for Cross-Harness Review. Leave on Auto to pick a different harness automatically.",
-      "id": "default_reviewer_harness",
-      "kind": "choice",
-      "label": "Preferred reviewer harness",
-      "options": [
-        {
-          "label": "Auto (pick automatically)",
-          "value": ""
-        },
-        {
-          "label": "Antigravity",
-          "value": "antigravity"
-        },
-        {
-          "label": "Claude Code",
-          "value": "claude-code"
-        },
-        {
-          "label": "Codex",
-          "value": "codex"
-        },
-        {
-          "label": "OpenCode",
-          "value": "opencode"
-        },
-        {
-          "label": "Pi",
-          "value": "pi"
-        },
-        {
-          "label": "Hermes",
-          "value": "hermes"
-        }
-      ],
-      "section": "Orchestration",
-      "style": "select"
-    },
     {
       "default": true,
       "description": "Show Captain and worker role pills beside orchestrated chats in the sidebar.",
@@ -102,32 +30,28 @@
     },
     {
       "default": true,
-      "description": "Show a compact Captain/Crew bar above the composer in orchestrated chats with quick access to Deck and Crew Inspector.",
+      "description": "Show a compact Captain/Crew strip above the composer in orchestrated chats, with quick access to the Crew Inspector.",
       "id": "show_composer_bar",
       "kind": "switch",
-      "label": "Show composer orchestrator bar",
+      "label": "Show composer orchestrator strip",
       "section": "Interface"
     }
   ],
-  "settings_description": "Orchestrate agents across any harness in Zeron with Captains, Crew trees, cross-harness workflows, and a live attention digest.",
+  "settings_description": "Monitor Captains, Crew, live digests and decisions from a composer strip and Crew Inspector; the Captain agent coordinates the crew.",
   "signature": {
     "files": {
-      "README.md": "1af0d590b66ab209c8e844d934d7dd1533a1e38276bd3ba3456aad492cba3c73",
-      "badges.luau": "f247565a7a634a9d2b265f1596aa93c6ed1bf1d92f5263069745dc755057af5a",
-      "client.luau": "cc13e0ebdaaf189e4d4f33f080027035ff5aec6ac3565c69f8e9eb7cba45d5e9",
-      "deck.luau": "cb9fc70014d8825024109018797882f0d1f49349097e48902f957979c7c6c135",
-      "deck_launch.luau": "de05b23e27ae6a8b750ae10f76224c7b654ce4fc02fab1e17203254114071a48",
-      "deck_panels.luau": "8c8e668c83968cdcc464f0c1ecc0174ffced32e431fb9c53a0b31b2025cf5081",
-      "deck_shared.luau": "34e0d8b3c8eac801b5fa2e0e483fe355c4b58a754d72ca7845a09231bb4a75e4",
+      "README.md": "2f5c6ffac15a725dc364820e63b30a88db8ebceda715499738b28767cb93f69c",
+      "badges.luau": "725efc0625abb06723d9a2d266bccf75a8dee68b8c02a0f3d8ce2206b9ba0be8",
+      "client.luau": "a74ba64277105cb0e99284d153a19d64a81a7c29920997449999c5c188f4b683",
       "icon.svg": "8c2ee2ea04824d1b67b5ec8124fd007d0aa0aa25cf592f13e574ae1abf2bc735",
-      "init.luau": "7124fa1ce6a97dd95bcd476fcdf34be8f43adf57efff84284f6b7b7116481065",
-      "inspector.luau": "c8433c092f95224e05d0497677f2216af9f2521d697462cac39b9b291a238a79",
+      "init.luau": "9171423d62f84b83874da730bb2fed5dca476db2d5275121440f9d2c1b3321de",
+      "inspector.luau": "5b55601f074fc019481ee1b3e2e16fce0693a2bb562b5ba0ac330996de33a57a",
       "locales/en.json": "a2b5982af37b6314a0150733990f3201ce045c9e914d76915c21e44ce3f9c865",
-      "service.luau": "dc7a58b3ca59b77919e40293592a2b7146d31d885d92bacc28c0719e5aaddbc7",
+      "service.luau": "a5f7ff5abf49bfb381b79cba9e1e82749d65d585ab5224fba560eddf529d6a81",
       "zeron.luau": "178b79b55566c9643b26181539b8e1348482179a169da98ba384cd66f3f8a483"
     },
     "key": "qe0KcCOqgglmdlcmQdH38lS8wk-P2wEL0lS_5m7L9II",
-    "sig": "qdoMnwAu6N6AhT8zqLqk_X-LExaRYWcD2J8qtkwzc1Ug0R9VnrZhvWgdaYyRCaHhehSapdY9vvXN22D8uw5qCA"
+    "sig": "6AX-lgQ4qMohxGNkU4bXeMzQE9woo-4Y-9fdamusq04SlgTUVbBwOBiAew44V8s4eTmxYRUCvtRXa40cZcEzAQ"
   },
   "tools": [
     {
@@ -376,12 +300,26 @@
       "name": "captain_attach_worker"
     },
     {
-      "description": "Update Captain mission, rules, digest, or Needs You items.",
+      "description": "Update Captain mission, rules, digest, Needs You items, or decide a worker's awaited input.",
       "input": {
         "properties": {
           "captain_id": {
             "description": "Captain chat id (default: caller or parent).",
             "type": "string"
+          },
+          "decision": {
+            "description": "Answer a worker's awaited input as the Captain; notifies the human.",
+            "properties": {
+              "answer": {
+                "description": "Answer text, or allow / always / deny for a permission prompt.",
+                "type": "string"
+              },
+              "chat_id": {
+                "description": "Worker chat id awaiting input.",
+                "type": "string"
+              }
+            },
+            "type": "object"
           },
           "digest": {
             "description": "Updated digest summary.",
@@ -420,5 +358,5 @@
       "name": "captain_update_digest"
     }
   ],
-  "version": "1.3.1"
+  "version": "2.0.0"
 }
