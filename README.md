@@ -1,84 +1,66 @@
 # My-ZgX-Plugin
 
-Kumpulan plugin **Zeron** buatan Falbyarts (plugin komunitas, bukan bawaan resmi Zeron).
+Plugin **Zeron** buatan Falbyarts — gratis, *open-source*, dan berjalan sepenuhnya
+di komputer kamu. Tidak ada data project yang dikirim ke mana pun.
+
+**Bahasa:** Indonesia · [English](README.en.md)
 
 ![Heatmap-LocLabs di bawah kotak chat New Chat](assets/heatmap-loclabs.png)
-
-Semua plugin di repository ini gratis, *open-source*, dan berjalan **sepenuhnya di komputer lokal kamu**. Tidak ada riwayat commit atau data project yang dikirim ke server mana pun.
 
 ---
 
 ## Daftar Plugin
 
-| Plugin | Ringkasan | Versi | Rilis & Panduan |
+Repo ini menampung **semua** plugin Falbyarts. Setiap plugin punya satu halaman
+rilis yang selalu berisi versi terbaru.
+
+| Plugin | Fungsi | Versi | Tautan |
 | --- | --- | --- | --- |
-| **Captain Deck** | Orkestrasi multi-agent native Zeron dengan prinsip **satu Captain = satu misi**. Dilengkapi **Guard kejelasan misi** (Captain bertanya klarifikasi dulu bila misi belum jelas/berisiko mengikuti mode izin chat harness), **Mode hemat token** (batch auto-report & ringkasan padat), **strip ringkas di atas composer**, dan **Crew Inspector** selaras tema Zeron lengkap dengan kartu inline **Model & Penalaran** (ikon asli provider + slider ASCII). Akses cepat **`/captain`** / **Ctrl+Shift+O**, badge sidebar, alur **Build → Review** & **Parallel Swarm**, 6 native agent tools, serta skill `captain-deck-orchestrator`. Harness: OpenCode, Claude Code, Pi, Antigravity. | `2.0.0` | [Panduan lengkap](docs/captain-deck.md) · [Halaman Rilis](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v2.0.0) |
-| **Heatmap-LocLabs** | Menampilkan heatmap commit Git lokal selama setahun terakhir tepat di bawah kotak chat **New Chat** (responsif mengikuti lebar kotak composer `#chat-composer` hingga penuh sesuai setelan *Conversation width*), lengkap dengan indikator scope aktif di header, warna aksen native yang sinkron di mode gelap/terang, kartu detail commit interaktif (`+N more`) saat hover, tombol **refresh**, serta pengaturan **Settings → Plugins** untuk tampil/sembunyi dan cakupan commit (**All folders** atau **Selected project**). | `1.4.4` | [Panduan lengkap](docs/heatmap-loclabs.md) · [Halaman Rilis](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.4) |
+| **Captain Deck** | Orkestrasi multi-agent: satu Captain mengatur kru worker untuk satu misi. Dilengkapi Crew Inspector, kartu Model & Penalaran, guard kejelasan misi, dan mode hemat token. Harness: OpenCode, Claude Code, Pi, Antigravity. | `2.0.0` | [Panduan](docs/captain-deck.md) · [Rilis](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v2.0.0) |
+| **Heatmap-LocLabs** | Heatmap commit Git lokal setahun terakhir di bawah kotak chat New Chat. Lebar mengikuti composer, kartu detail saat hover, tombol refresh, dan pengaturan cakupan commit. | `1.4.4` | [Panduan](docs/heatmap-loclabs.md) · [Rilis](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.4) |
+
+Panduan pemakaian lengkap tiap plugin ada di folder `docs/` dan di `README.md`
+masing-masing plugin.
 
 ---
 
-## Cara Memasang Plugin
+## Instalasi
 
-Sebelum mulai, pastikan:
-- **Zeron** versi terbaru sudah terpasang dan terbuka.
-- Ada koneksi internet untuk mengunduh plugin.
-- Khusus **Heatmap-LocLabs**, **Git** harus sudah terpasang di komputer ([unduh Git untuk Windows](https://git-scm.com/download/win), lalu install seperti biasa).
+**Prasyarat:** Zeron versi terbaru dan koneksi internet. Khusus Heatmap-LocLabs,
+pasang [Git](https://git-scm.com/download/win) lebih dulu.
 
-Pilih **salah satu** dari tiga cara di bawah ini sesuai kebutuhanmu.
+### 1. Link rilis *(disarankan)*
 
-### Cara 1 — Lewat Link Rilis GitHub *(Disarankan & Paling Cepat)*
+Buka **Settings → Plugins → Install…**, tempel salah satu link berikut, lalu klik
+**Install** dan **Allow**.
 
-Zeron bisa langsung mengambil paket `.zeron-plugin` dari halaman rilis GitHub tanpa perlu mengunduh file secara manual.
+| Plugin | Link rilis |
+| --- | --- |
+| Captain Deck | `https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v2.0.0` |
+| Heatmap-LocLabs | `https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.4` |
 
-1. Salin link rilis **Heatmap-LocLabs** berikut:
+### 2. File `.zeron-plugin`
 
-   ```text
-   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.4
-   ```
+Unduh file dari bagian **Assets** di halaman rilis *(jangan diekstrak)*, lalu buka
+**Settings → Plugins → Install… → Choose file…**.
 
-2. Di Zeron, buka **Settings** (ikon gerigi) → **Plugins** → klik **Install…**.
-3. Tempel link tersebut ke kolom **Link**, lalu klik **Install**.
-4. Zeron akan menampilkan daftar izin yang diminta plugin. Periksa sebentar, lalu klik **Allow** / **Izinkan**.
-5. Buka **New Chat** — heatmap akan muncul di bawah kotak chat dan otomatis membaca jumlah commit lokalmu.
+### 3. Langsung dari repository *(butuh Git)*
 
----
+Cara ini mendukung tombol **Update** di Zeron. Tempel link folder plugin:
 
-### Cara 2 — Lewat File `.zeron-plugin` *(Unduh Manual)*
-
-Cocok jika kamu ingin menyimpan file installer plugin secara lokal atau memasangnya dari folder unduhan.
-
-1. Buka [halaman rilis Heatmap-LocLabs v1.4.4](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.4).
-2. Di bagian **Assets**, unduh file `heatmap-loclabs-1.4.4.zeron-plugin`.
-   > **Jangan diekstrak.** File `.zeron-plugin` langsung dipasang lewat Zeron, bukan dibuka dengan WinRAR/7-Zip.
-3. Di Zeron, buka **Settings** → **Plugins** → klik **Install…**.
-4. Klik tombol **Choose file…**, lalu pilih file `heatmap-loclabs-1.4.4.zeron-plugin` yang tadi diunduh.
-5. Klik **Allow** / **Izinkan** saat Zeron meminta persetujuan izin.
-6. Buka **New Chat** untuk melihat hasilnya.
+```text
+https://github.com/Falbyarts/My-ZgX-Plugin/tree/main/plugins/heatmap-loclabs
+```
 
 ---
 
-### Cara 3 — Langsung dari Repository GitHub *(Butuh Git, Mendukung Tombol Update)*
+## Memperbarui & Menghapus
 
-Cocok jika kamu ingin mengecek dan memasang pembaruan langsung lewat tombol **Update** di Zeron.
-
-1. Pastikan **Git** sudah terpasang dan bisa dijalankan dari terminal (`git --version`).
-2. Di Zeron, buka **Settings** → **Plugins** → klik **Install…**.
-3. Tempel link folder plugin berikut ke kolom **Link**, lalu klik **Install**:
-
-   ```text
-   https://github.com/Falbyarts/My-ZgX-Plugin/tree/main/plugins/heatmap-loclabs
-   ```
-
-4. Klik **Allow** / **Izinkan** pada jendela izin.
-5. Buka **New Chat** untuk melihat hasilnya.
-
----
-
-## Cara Memperbarui & Menghapus Plugin
-
-- **Memperbarui dari link rilis / file `.zeron-plugin`:** pasang versi baru dengan Cara 1 atau Cara 2 di atas — Zeron otomatis menimpa dan memperbarui plugin yang sama.
-- **Memperbarui dari link repository (Cara 3):** buka **Settings** → **Plugins** → pilih **Heatmap-LocLabs** → klik **Update** bila tersedia.
-- **Menghapus plugin:** buka **Settings** → **Plugins** → pilih **Heatmap-LocLabs** → klik **Remove** / **Hapus**. File project dan riwayat Git kamu tidak akan tersentuh.
+| Aksi | Langkah |
+| --- | --- |
+| Perbarui dari link rilis / file | Pasang versi terbaru — Zeron menimpa versi lama. |
+| Perbarui dari repository | **Settings → Plugins** → pilih plugin → **Update**. |
+| Hapus plugin | **Settings → Plugins** → pilih plugin → **Remove**. Data project dan riwayat Git tidak tersentuh. |
 
 ---
 
@@ -86,15 +68,15 @@ Cocok jika kamu ingin mengecek dan memasang pembaruan langsung lewat tombol **Up
 
 | Gejala | Solusi |
 | --- | --- |
-| Tombol **Install…** tidak ditemukan | Perbarui Zeron ke versi terbaru terlebih dahulu. |
-| Muncul error `git_missing` | Pasang Git dari <https://git-scm.com/download/win>, lalu tutup dan buka kembali Zeron. |
-| Muncul error `tampered` atau `other_signer` | Unduh ulang dari halaman rilis resmi repository ini. Jangan mengedit isi file plugin yang sudah ditandatangani. |
-| Heatmap kosong (semua kotak abu-abu) | Pastikan folder project/chat yang terdaftar di Zeron adalah repo Git dan sudah memiliki minimal 1 commit. |
-| Teks *"Reading your commits…"* tidak berubah | Pastikan Git terpasang (`git --version`), lalu klik ikon **refresh** kecil di samping tulisan tersebut. Jika masih gagal, buka ulang Zeron. |
-| Muncul *"Allow Heatmap-LocLabs…"* | Plugin belum diizinkan. Buka **Settings** → **Plugins** → pilih **Heatmap-LocLabs** → klik **Allow**. |
-| Kartu daftar commit tidak muncul saat hover | Pastikan kamu berada di halaman **New Chat**, lalu arahkan kursor tepat ke kotak hari yang berwarna dan diamkan sejenak. |
+| Tombol **Install…** tidak ditemukan | Perbarui Zeron ke versi terbaru. |
+| Error `git_missing` | Pasang Git, lalu tutup dan buka kembali Zeron. |
+| Error `tampered` / `other_signer` | Unduh ulang dari halaman rilis resmi; jangan mengedit file plugin. |
+| Heatmap kosong (abu-abu) | Folder project harus repo Git dengan minimal 1 commit. |
+| Tulisan *"Reading your commits…"* macet | Cek `git --version`, klik ikon refresh, atau buka ulang Zeron. |
+| Permintaan **Allow** muncul terus | **Settings → Plugins** → pilih plugin → **Allow**. |
 
-Masih menemukan kendala? Silakan buat **Issue** di repository ini dengan menyertakan versi Zeron, sistem operasi, dan pesan error yang muncul.
+Masih ada kendala? Buka **Issue** dengan menyertakan versi Zeron, sistem operasi,
+dan pesan error yang muncul.
 
 ---
 
@@ -102,23 +84,26 @@ Masih menemukan kendala? Silakan buat **Issue** di repository ini dengan menyert
 
 ```text
 plugins/
-  captain-deck/          Plugin Captain Deck v2.0.0 (sudah ditandatangani & siap dipasang)
-  heatmap-loclabs/       Plugin Heatmap-LocLabs v1.4.4 (sudah ditandatangani & siap dipasang)
+  captain-deck/               Captain Deck v2.0.0 (signed, siap dipasang)
+  heatmap-loclabs/            Heatmap-LocLabs v1.4.4 (signed, siap dipasang)
 skills/
-  captain-deck-orchestrator/  Skill panduan manual-trigger untuk agent orkestrator Captain Deck
+  captain-deck-orchestrator/  Skill orkestrator Captain Deck
 docs/
-  captain-deck.md        Panduan lengkap penggunaan Captain Deck
-  heatmap-loclabs.md     Panduan lengkap penggunaan Heatmap-LocLabs
-  development.md         Catatan alur kerja pemeliharaan plugin
+  captain-deck.md             Panduan Captain Deck
+  heatmap-loclabs.md          Panduan Heatmap-LocLabs
+  development.md              Alur kerja pemeliharaan repo
 assets/
-  heatmap-loclabs.png    Pratinjau tampilan plugin
+  heatmap-loclabs.png         Pratinjau plugin
 ```
 
-> Setiap folder di dalam `plugins/` adalah salinan plugin Zeron yang sudah ditandatangani secara kriptografis. Perubahan pada file di dalamnya akan membuat signature tidak cocok jika tidak ditandatangani ulang oleh Zeron.
+> Folder di `plugins/` adalah plugin yang sudah ditandatangani secara
+> kriptografis. Mengubah isinya membuat signature tidak cocok.
 
 ---
 
 ## Privasi & Lisensi
 
-- **100% Lokal:** Plugin hanya membaca riwayat commit Git pada folder project dan chat di komputer kamu sendiri. Tidak butuh login GitHub dan tidak mengirim data ke internet.
-- **Lisensi:** [MIT](LICENSE) — bebas digunakan, dimodifikasi, dan dibagikan dengan tetap mencantumkan atribusi pembuatnya.
+- **100% lokal.** Plugin hanya membaca riwayat commit Git di komputer kamu, tidak
+  perlu login, dan tidak mengirim data ke internet.
+- **Lisensi:** [MIT](LICENSE) — bebas digunakan, diubah, dan dibagikan dengan
+  mencantumkan atribusi.

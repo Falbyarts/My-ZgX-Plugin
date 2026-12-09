@@ -60,7 +60,8 @@ Setelah plugin berjalan dan plugin_status bersih:
 Rilis plugin <id-plugin> versi <versi>.
 
 Export plugin, buat release GitHub dengan tag <id-plugin>-v<versi>, unggah
-asset .zeron-plugin, lalu pastikan repo bersih dan sudah di-push.
+asset .zeron-plugin, hapus release+tag versi sebelumnya (repo hanya menyimpan
+satu release per plugin), lalu pastikan repo bersih dan sudah di-push.
 ```
 
 ---
@@ -159,8 +160,20 @@ git push
 | Fitur baru | 1.2.0 → 1.3.0 |
 | Perubahan besar / tidak kompatibel | 1.2.0 → 2.0.0 |
 
-- Tag release: `<id>-v<versi>` → `heatmap-loclabs-v1.2.1`
-- Nama asset: `<id>-<versi>.zeron-plugin` → `heatmap-loclabs-1.2.1.zeron-plugin`
+- Tag release: `<id>-v<versi>` → `heatmap-loclabs-v1.4.4`
+- Nama asset: `<id>-<versi>.zeron-plugin` → `heatmap-loclabs-1.4.4.zeron-plugin`
+
+**Satu release per plugin.** Halaman Releases hanya menampilkan versi terbaru tiap
+plugin, supaya pengunjung repo langsung paham bahwa repo ini memuat beberapa
+plugin. Setelah versi baru terbit, hapus versi sebelumnya:
+
+```powershell
+gh release delete <id>-v<versi-lama> --yes --cleanup-tag
+```
+
+Catatan rilis dibuat singkat: satu baris ringkasan, daftar **Yang baru**, catatan
+upgrade bila perlu, lalu tautan ke `docs/<id>.md`. Cara memasang dan memakai
+tidak ditulis di rilis karena sudah ada di README plugin.
 
 ---
 
@@ -185,4 +198,4 @@ git push
 - [ ] `plugins/<id>` sudah disalin dan hash-nya cocok.
 - [ ] README dan docs diperbarui.
 - [ ] Commit dan push selesai.
-- [ ] Release + asset `.zeron-plugin` sudah ada (kalau merilis).
+- [ ] Satu release per plugin: versi baru terbit, versi lama sudah dihapus.

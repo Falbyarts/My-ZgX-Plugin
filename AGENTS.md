@@ -23,11 +23,19 @@ from Releases; the repo keeps the signed plugin folders and the docs.
 4. **Bump `version` in `zeron-plugin.json`** for every user-visible change.
 5. **Tag and asset names:** tag `<id>-v<version>`, asset
    `<id>-<version>.zeron-plugin`.
-6. **Update the README table and `docs/<id>.md`** whenever a plugin is added,
+6. **One release per plugin.** The Releases page must only ever show the newest
+   version of each plugin. After publishing a new version, delete the previous
+   release and its tag for that plugin:
+
+   ```powershell
+   gh release delete <id>-v<old-version> --yes --cleanup-tag
+   ```
+
+7. **Update the README table and `docs/<id>.md`** whenever a plugin is added,
    renamed, or its behaviour changes.
-7. **Never commit tokens, passwords, `.env`, or credential files.** Git auth goes
+8. **Never commit tokens, passwords, `.env`, or credential files.** Git auth goes
    through Git Credential Manager (GCM); do not print the token.
-8. **A plugin's permissions are part of its contract.** Adding one requires a new
+9. **A plugin's permissions are part of its contract.** Adding one requires a new
    version and the person allows it again in Zeron.
 
 ## Workflows
@@ -84,7 +92,12 @@ when it is installed. Never echo the token.
 
 - Tag: `<id>-v<version>`.
 - Asset: the `export_plugin` file, named `<id>-<version>.zeron-plugin`.
-- Release notes: what changed and the install steps, in Indonesian.
+- Release notes: short and scannable, in Indonesian — one tagline line, a
+  **Yang baru** bullet list, an optional **Catatan upgrade**, and a link to
+  `docs/<id>.md`. No install/usage steps: those live in the plugin's own README.
+- After the new release is up, delete the previous one:
+  `gh release delete <id>-v<old-version> --yes --cleanup-tag`. Keep exactly one
+  release per plugin so the Releases page stays tidy.
 
 ## Commit style
 
@@ -94,6 +107,6 @@ when it is installed. Never echo the token.
 
 - `plugin_status` says **on**, no problem.
 - `plugins/<id>/` hash-verified against the live folder.
-- Version bumped; release exists with a matching asset.
+- Version bumped; one release per plugin with a matching asset.
 - README and docs updated.
 - Working tree clean and pushed to `main`.
