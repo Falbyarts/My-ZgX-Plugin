@@ -32,7 +32,7 @@ Pilih salah satu cara berikut:
 1. Salin link rilis berikut:
 
    ```text
-   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.3
+   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.4
    ```
 
 2. Buka Zeron → **Settings** (ikon gerigi) → **Plugins** → klik **Install…**.
@@ -42,10 +42,10 @@ Pilih salah satu cara berikut:
 
 ### Cara 2 — Lewat File `.zeron-plugin`
 
-1. Buka [halaman rilis Heatmap-LocLabs v1.4.3](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.3).
-2. Di bagian **Assets**, unduh `heatmap-loclabs-1.4.3.zeron-plugin` *(jangan diekstrak)*.
+1. Buka [halaman rilis Heatmap-LocLabs v1.4.4](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.4).
+2. Di bagian **Assets**, unduh `heatmap-loclabs-1.4.4.zeron-plugin` *(jangan diekstrak)*.
 3. Buka Zeron → **Settings** → **Plugins** → klik **Install…** → klik **Choose file…**.
-4. Pilih file `heatmap-loclabs-1.4.3.zeron-plugin` yang baru diunduh.
+4. Pilih file `heatmap-loclabs-1.4.4.zeron-plugin` yang baru diunduh.
 5. Klik **Allow** / **Izinkan**, lalu buka **New Chat**.
 
 ### Cara 3 — Langsung dari Repository GitHub *(Butuh Git)*
@@ -69,7 +69,7 @@ Pilih salah satu cara berikut:
    - jumlah commit beserta cakupan aktifnya (`commits across all folders` atau `commits in <nama project>`) dan tombol **refresh** kecil di sampingnya,
    - skala warna **Less** sampai **More**,
    - label bulan (`Jan`, `Feb`, `Mar`, …) dan label hari (`Mon`, `Wed`, `Fri`),
-   - grid kotak harian hingga 53 minggu terakhir yang otomatis menyesuaikan jumlah kolom minggu terbaru dengan lebar kotak chat saat jendela atau panel samping dipersempit.
+   - grid kotak harian hingga 53 minggu terakhir yang otomatis menyesuaikan ukuran sel dan celah (atau jumlah kolom minggu terbaru saat ruang sempit) mengikuti lebar aktual kotak chat `#chat-composer` — selaras rata kiri-kanan dengan setelan **Conversation width** di Zeron.
 3. Arahkan kursor ke kotak hari yang berwarna untuk melihat kartu commit hari tersebut:
    - tanggal lengkap (misalnya *Saturday, 07 November 2026*),
    - total commit pada hari itu,
@@ -159,6 +159,7 @@ Tidak ada izin jaringan/internet, kirim pesan, atau ubah file.
 
 ## Riwayat Versi
 
+- **1.4.4** — Menyelaraskan lebar maksimum heatmap agar mengikuti lebar aktual kotak composer (`#chat-composer`) tanpa terkunci di `660 pt`: saat pengguna mengubah **Conversation width** di setelan Zeron (misalnya `800 pt`, `1000 pt`, dst.) maupun saat panel/sidebar digeser, ukuran kotak, jarak antar-sel, label hari/bulan, posisi kartu detail, dan tinggi grid ikut diskalakan secara proporsional sehingga tepi kiri dan kanan heatmap sejajar penuh dengan composer.
 - **1.4.3** — Memperbaiki interaksi hover pada kotak heatmap yang rapat terisi menggunakan **safe-corridor berbasis arah gerak kursor** (*trapezoid*) dan jembatan hover sempit (`24px`, celah `6px`) tepat di atas kotak aktif: kursor bisa langsung naik atau menyilang diagonal menuju tombol **+N more** di dalam kartu tanpa menutup mendadak atau dibajak kotak tetangga, sementara perpindahan ke samping/bawah tetap instan (`0ms`) dan penutupan kartu saat keluar jauh lebih cepat (`60ms`); memperbaiki *race condition* hover antar kotak yang bersentuhan dengan pelacakan `hovered_day` per hari.
 - **1.4.2** — Membuat layout heatmap responsif mengikuti lebar aktual kotak chat `#chat-composer` (saat jendela Zeron dipersempit, sidebar dilebarkan, atau panel kanan dibuka, grid otomatis menyesuaikan jumlah kolom minggu terbaru, tetap rapi di tengah tanpa meluber keluar batas composer, dengan pemotongan teks header & penyembunyian legend otomatis di ruang sempit); menambahkan indikator scope aktif di header (`N commits in <project>` saat mode **Selected project**, atau `N commits across all folders` saat mode **All folders** / **No project**).
 - **1.4.1** — Menyelaraskan warna sel heatmap dengan **Accent color** Zeron secara native (konsisten antara grid, legend, mode gelap/terang, serta tema kustom/impor); meningkatkan kartu detail hari menjadi kartu melayang interaktif tepat di atas kotak yang di-hover — tetap terbuka saat kursor masuk ke kartu dan mendukung klik **+N more** / **Show less** untuk melihat dan men-scroll sisa commit lokal hari itu (tetap 100% lokal, tanpa link eksternal maupun izin baru).

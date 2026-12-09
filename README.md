@@ -13,7 +13,7 @@ Semua plugin di repository ini gratis, *open-source*, dan berjalan **sepenuhnya 
 | Plugin | Ringkasan | Versi | Rilis & Panduan |
 | --- | --- | --- | --- |
 | **Captain Deck** | Orkestrasi multi-agent native Zeron dengan prinsip **satu Captain = satu misi**. Dilengkapi **Guard kejelasan misi** (Captain bertanya klarifikasi dulu bila misi belum jelas/berisiko mengikuti mode izin chat harness), **Mode hemat token** (batch auto-report & ringkasan padat), **strip ringkas di atas composer**, dan **Crew Inspector** selaras tema Zeron lengkap dengan kartu inline **Model & Penalaran** (ikon asli provider + slider ASCII). Akses cepat **`/captain`** / **Ctrl+Shift+O**, badge sidebar, alur **Build → Review** & **Parallel Swarm**, 6 native agent tools, serta skill `captain-deck-orchestrator`. Harness: OpenCode, Claude Code, Pi, Antigravity. | `2.0.0` | [Panduan lengkap](docs/captain-deck.md) · [Halaman Rilis](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/captain-deck-v2.0.0) |
-| **Heatmap-LocLabs** | Menampilkan heatmap commit Git lokal selama setahun terakhir tepat di bawah kotak chat **New Chat** (responsif mengikuti lebar kotak composer), lengkap dengan indikator scope aktif di header, warna aksen native yang sinkron di mode gelap/terang, kartu detail commit interaktif (`+N more`) saat hover, tombol **refresh**, serta pengaturan **Settings → Plugins** untuk tampil/sembunyi dan cakupan commit (**All folders** atau **Selected project**). | `1.4.3` | [Panduan lengkap](docs/heatmap-loclabs.md) · [Halaman Rilis](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.3) |
+| **Heatmap-LocLabs** | Menampilkan heatmap commit Git lokal selama setahun terakhir tepat di bawah kotak chat **New Chat** (responsif mengikuti lebar kotak composer `#chat-composer` hingga penuh sesuai setelan *Conversation width*), lengkap dengan indikator scope aktif di header, warna aksen native yang sinkron di mode gelap/terang, kartu detail commit interaktif (`+N more`) saat hover, tombol **refresh**, serta pengaturan **Settings → Plugins** untuk tampil/sembunyi dan cakupan commit (**All folders** atau **Selected project**). | `1.4.4` | [Panduan lengkap](docs/heatmap-loclabs.md) · [Halaman Rilis](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.4) |
 
 ---
 
@@ -33,7 +33,7 @@ Zeron bisa langsung mengambil paket `.zeron-plugin` dari halaman rilis GitHub ta
 1. Salin link rilis **Heatmap-LocLabs** berikut:
 
    ```text
-   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.3
+   https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.4
    ```
 
 2. Di Zeron, buka **Settings** (ikon gerigi) → **Plugins** → klik **Install…**.
@@ -47,11 +47,11 @@ Zeron bisa langsung mengambil paket `.zeron-plugin` dari halaman rilis GitHub ta
 
 Cocok jika kamu ingin menyimpan file installer plugin secara lokal atau memasangnya dari folder unduhan.
 
-1. Buka [halaman rilis Heatmap-LocLabs v1.4.3](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.3).
-2. Di bagian **Assets**, unduh file `heatmap-loclabs-1.4.3.zeron-plugin`.
+1. Buka [halaman rilis Heatmap-LocLabs v1.4.4](https://github.com/Falbyarts/My-ZgX-Plugin/releases/tag/heatmap-loclabs-v1.4.4).
+2. Di bagian **Assets**, unduh file `heatmap-loclabs-1.4.4.zeron-plugin`.
    > **Jangan diekstrak.** File `.zeron-plugin` langsung dipasang lewat Zeron, bukan dibuka dengan WinRAR/7-Zip.
 3. Di Zeron, buka **Settings** → **Plugins** → klik **Install…**.
-4. Klik tombol **Choose file…**, lalu pilih file `heatmap-loclabs-1.4.3.zeron-plugin` yang tadi diunduh.
+4. Klik tombol **Choose file…**, lalu pilih file `heatmap-loclabs-1.4.4.zeron-plugin` yang tadi diunduh.
 5. Klik **Allow** / **Izinkan** saat Zeron meminta persetujuan izin.
 6. Buka **New Chat** untuk melihat hasilnya.
 
@@ -103,7 +103,7 @@ Masih menemukan kendala? Silakan buat **Issue** di repository ini dengan menyert
 ```text
 plugins/
   captain-deck/          Plugin Captain Deck v2.0.0 (sudah ditandatangani & siap dipasang)
-  heatmap-loclabs/       Plugin Heatmap-LocLabs v1.4.3 (sudah ditandatangani & siap dipasang)
+  heatmap-loclabs/       Plugin Heatmap-LocLabs v1.4.4 (sudah ditandatangani & siap dipasang)
 skills/
   captain-deck-orchestrator/  Skill panduan manual-trigger untuk agent orkestrator Captain Deck
 docs/

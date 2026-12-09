@@ -29,9 +29,7 @@ local GRID_W = COLUMNS * CELL + (COLUMNS - 1) * GAP
 local WIDTH = LABELS_W + 6 + GRID_W
 local HEADER_H = 22
 local MONTH_H = 14
-local GRID_H = ROWS * CELL + (ROWS - 1) * GAP
 local GRID_TOP = HEADER_H + 4 + MONTH_H + 4
-local HEIGHT = GRID_TOP + GRID_H
 local BELOW = 12
 
 local MAX_LISTED = 10
@@ -481,7 +479,10 @@ local function grid(
 	visible: () -> boolean,
 	overlays_ready: any,
 	cols_of: () -> number,
+	cell_of: () -> number,
+	gap_of: () -> number,
 	grid_w_of: () -> number,
+	grid_h_of: () -> number,
 	grid_ref: any,
 	on_cell_enter: (day: string, first_at: number, held: any, column: number, row: number) -> (),
 	on_cell_move: (day: string, first_at: number, held: any, column: number, row: number, x: number, y: number) -> (),
@@ -517,14 +518,14 @@ local function grid(
 		ref = grid_ref,
 		relative = true,
 		w = grid_w_of,
-		h = GRID_H,
+		h = grid_h_of,
 		shrink = 0,
 		ui.div {
 			absolute = true,
 			left = 0,
 			top = 0,
 			w = grid_w_of,
-			h = GRID_H,
+			h = grid_h_of,
 			pointer_events = "none",
 			opacity = function(): number
 				return wash(0, scheme_of())
@@ -535,6 +536,8 @@ local function grid(
 				draw = function(c: any)
 					ui.theme.current:get()
 					local cols = cols_of()
+					local cell = cell_of()
+					local pitch = cell + gap_of()
 					local col_start = COLUMNS - cols
 					local ready = overlays_ready:get()
 					local shown = visible()
@@ -546,10 +549,10 @@ local function grid(
 						for row = 0, ROWS - 1 do
 							if (if marks then (marks[column * 7 + row] or 0) else 0) <= 0 then
 								c:rect(
-									vis_col * (CELL + GAP),
-									row * (CELL + GAP),
-									CELL,
-									CELL,
+									vis_col * pitch,
+									row * pitch,
+									cell,
+									cell,
 									"$text.primary",
 									2
 								)
@@ -582,7 +585,6 @@ local function grid(
 			end
 			local cols = cols_of()
 			local col_start = COLUMNS - cols
-			local gw = cols * CELL + (cols - 1) * GAP
 			local overlays: { Node } = {}
 			for day, held in days do
 				local slot = day_slot(start, tostring(day))
@@ -599,14 +601,23 @@ local function grid(
 						end
 						local day_str = tostring(day)
 						local level = level_of(n)
+						local function overlay_left(): number
+							return vis_col * (cell_of() + gap_of()) - 1
+						end
+						local function overlay_top(): number
+							return row * (cell_of() + gap_of()) - 1
+						end
+						local function overlay_size(): number
+							return cell_of() + 2
+						end
 						table.insert(
 							overlays,
 							ui.div {
 								absolute = true,
-								left = vis_col * (CELL + GAP) - 1,
-								top = row * (CELL + GAP) - 1,
-								w = CELL + 2,
-								h = CELL + 2,
+								left = overlay_left,
+								top = overlay_top,
+								w = overlay_size,
+								h = overlay_size,
 								pointer_events = function(): string
 									return if visible() then "auto" else "none"
 								end,
@@ -632,8 +643,8 @@ local function grid(
 									absolute = true,
 									left = 1,
 									top = 1,
-									w = CELL,
-									h = CELL,
+									w = cell_of,
+									h = cell_of,
 									rounded = ui.raw(2, "a heatmap cell's corner, at GitHub's scale"),
 									bg = "$accent",
 									opacity = function(): number
@@ -650,8 +661,8 @@ local function grid(
 				absolute = true,
 				left = 0,
 				top = 0,
-				w = gw,
-				h = GRID_H,
+				w = grid_w_of,
+				h = grid_h_of,
 				pointer_events = "none",
 				table.unpack(overlays),
 			}
@@ -660,7 +671,7 @@ local function grid(
 			left = 0,
 			top = 0,
 			w = grid_w_of,
-			h = GRID_H,
+			h = grid_h_of,
 			pointer_events = "none",
 		}),
 	}
@@ -670,20 +681,28 @@ local function Heatmap(props: any): Node
 	local start: number = props.start
 	local data_state: any = props.data
 	local cols_of: () -> number = props.cols_of
+	local cell_of: () -> number = props.cell_of
+	local gap_of: () -> number = props.gap_of
 	local grid_w_of: () -> number = props.grid_w_of
+	local grid_h_of: () -> number = props.grid_h_of
 	local box_w_of: () -> number = props.box_w_of
 	local all_months = month_marks(start)
 
 	local labels: { Node } = {}
 	for row = 0, ROWS - 1 do
 		local name = DAYS[row + 1] or ""
-		if name == "" then
-			table.insert(labels, ui.div { w = LABELS_W, h = CELL })
-		else
+		if name ~= "" then
+			local r = row
 			table.insert(
 				labels,
 				ui.text {
 					name,
+					absolute = true,
+					left = 0,
+					top = function(): number
+						local c = cell_of()
+						return r * (c + gap_of()) + math.max(0, (c - 10) / 2)
+					end,
 					w = LABELS_W,
 					h = CELL,
 					align = "right",
@@ -723,7 +742,8 @@ local function Heatmap(props: any): Node
 			return zeron.s("loading")
 		end
 		if type(target.project_name) == "string" and target.project_name ~= "" then
-			local limit = if box_w_of() < 420 then 16 else 24
+			local bw = box_w_of()
+			local limit = if bw < 420 then 16 elseif bw >= 760 then 36 else 24
 			return zeron.s("count_project", { n = total, project = one_line(target.project_name, limit) })
 		end
 		return zeron.s("count", { n = total })
@@ -822,16 +842,17 @@ local function Heatmap(props: any): Node
 			gap = 6,
 			ui.div { w = LABELS_W, h = MONTH_H, shrink = 0 },
 			ui.presence(function(): string
-				return tostring(cols_of())
-			end, function(key: string): Node
-				local cols = tonumber(key) or COLUMNS
+				return `{cols_of()}:{math.floor(grid_w_of() + 0.5)}`
+			end, function(_key: string): Node
+				local cols = cols_of()
+				local pitch = cell_of() + gap_of()
 				local col_start = COLUMNS - cols
-				local gw = cols * CELL + (cols - 1) * GAP
+				local gw = grid_w_of()
 				local months: { Node } = {}
 				local last_left = -100
 				for _, mark in all_months do
 					if mark.col >= col_start then
-						local left = (mark.col - col_start) * (CELL + GAP)
+						local left = (mark.col - col_start) * pitch
 						if left <= gw - 22 and left - last_left >= 24 then
 							last_left = left
 							table.insert(
@@ -861,16 +882,19 @@ local function Heatmap(props: any): Node
 		-- The days down the side, then the weeks.
 		ui.row {
 			w_full = true,
-			h = GRID_H,
+			h = grid_h_of,
 			gap = 6,
-			ui.column { w = LABELS_W, h = GRID_H, gap = GAP, shrink = 0, table.unpack(labels) },
+			ui.div { relative = true, w = LABELS_W, h = grid_h_of, shrink = 0, table.unpack(labels) },
 			grid(
 				start,
 				data_state,
 				props.visible,
 				props.overlays_ready,
 				cols_of,
+				cell_of,
+				gap_of,
 				grid_w_of,
+				grid_h_of,
 				props.grid_ref,
 				props.on_cell_enter,
 				props.on_cell_move,
@@ -1378,13 +1402,36 @@ zeron.place {
 			return math.clamp(math.floor((grid_room + GAP) / (CELL + GAP)), 8, COLUMNS)
 		end
 
+		local function scale_of(): number
+			local cols = cols_of()
+			local base_gw = cols * CELL + (cols - 1) * GAP
+			local grid_room = math.max(base_gw, composer_w() - LABELS_W - 6)
+			return grid_room / base_gw
+		end
+
+		local function cell_of(): number
+			return CELL * scale_of()
+		end
+
+		local function gap_of(): number
+			return GAP * scale_of()
+		end
+
 		local function grid_w_of(): number
 			local cols = cols_of()
-			return cols * CELL + (cols - 1) * GAP
+			return cols * cell_of() + (cols - 1) * gap_of()
+		end
+
+		local function grid_h_of(): number
+			return ROWS * cell_of() + (ROWS - 1) * gap_of()
 		end
 
 		local function box_w_of(): number
 			return LABELS_W + 6 + grid_w_of()
+		end
+
+		local function height_of(): number
+			return GRID_TOP + grid_h_of()
 		end
 
 		local function right_offset(): number
@@ -1397,35 +1444,40 @@ zeron.place {
 
 		local function card_left(column: number): number
 			local cols = cols_of()
+			local cell = cell_of()
+			local pitch = cell + gap_of()
 			local col_start = COLUMNS - cols
 			local bw = box_w_of()
 			local cw = math.min(CARD_W, bw)
 			local vis_col = math.max(0, column - col_start)
-			local cell_left = LABELS_W + 6 + vis_col * (CELL + GAP)
+			local cell_left = LABELS_W + 6 + vis_col * pitch
 			if vis_col < 6 then
 				return math.max(0, math.min(bw - cw, cell_left))
 			elseif vis_col >= cols - 6 then
-				return math.max(0, math.min(bw - cw, cell_left + CELL - cw))
+				return math.max(0, math.min(bw - cw, cell_left + cell - cw))
 			end
-			return math.clamp(cell_left + CELL / 2 - cw / 2, 0, math.max(0, bw - cw))
+			return math.clamp(cell_left + cell / 2 - cw / 2, 0, math.max(0, bw - cw))
 		end
 
 		local CARD_GAP = 6
-		local BRIDGE_W = CELL + 14
+		local function bridge_w_of(): number
+			return cell_of() + 14
+		end
 
 		local function bridge_left(column: number): number
 			local cols = cols_of()
+			local pitch = cell_of() + gap_of()
 			local col_start = COLUMNS - cols
 			local bw = box_w_of()
 			local cw = math.min(CARD_W, bw)
 			local vis_col = math.max(0, column - col_start)
-			local cell_left = LABELS_W + 6 + vis_col * (CELL + GAP)
+			local cell_left = LABELS_W + 6 + vis_col * pitch
 			local cl = card_left(column)
-			return math.clamp(cell_left - cl - 7, 0, math.max(0, cw - BRIDGE_W))
+			return math.clamp(cell_left - cl - 7, 0, math.max(0, cw - bridge_w_of()))
 		end
 
 		local function card_bottom(row: number): number
-			return HEIGHT - (GRID_TOP + row * (CELL + GAP))
+			return height_of() - (GRID_TOP + row * (cell_of() + gap_of()))
 		end
 
 		local function DayCard(): Node
@@ -1505,7 +1557,7 @@ zeron.place {
 								local c = card:get()
 								return if c then bridge_left(c.column) else 0
 							end,
-							w = BRIDGE_W,
+							w = bridge_w_of,
 							h = CARD_GAP + 2,
 							pointer_events = "auto",
 							on_hover = function(inside: boolean)
@@ -1538,9 +1590,11 @@ zeron.place {
 				id = "heatmap-loclabs",
 				absolute = true,
 				right = right_offset,
-				bottom = -(HEIGHT + BELOW),
+				bottom = function(): number
+					return -(height_of() + BELOW)
+				end,
 				w = box_w_of,
-				h = HEIGHT,
+				h = height_of,
 				overflow = "visible",
 				-- Informational: it takes no click from the page; only its days
 				-- and refresh button answer the pointer, and only when visible.
@@ -1554,7 +1608,10 @@ zeron.place {
 					visible = visible,
 					overlays_ready = overlays_ready,
 					cols_of = cols_of,
+					cell_of = cell_of,
+					gap_of = gap_of,
 					grid_w_of = grid_w_of,
+					grid_h_of = grid_h_of,
 					box_w_of = box_w_of,
 					grid_ref = grid_ref,
 					refresh = function()
